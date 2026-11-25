@@ -1,0 +1,8 @@
+[Unit]
+Description=Rollback unconfirmed Cockpit GeoIP changes
+StartLimitIntervalSec=0
+[Service]
+Type=oneshot
+Restart=on-failure
+RestartSec=5s
+ExecStart=/usr/local/libexec/cockpit-geoip/geoipctl.py timeout

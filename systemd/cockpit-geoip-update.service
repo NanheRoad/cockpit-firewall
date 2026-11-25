@@ -1,0 +1,6 @@
+[Unit]
+Description=Download GeoIP data cache
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/cockpit-geoip/geoipctl.py auto-refresh
+Nice=10

@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore Cockpit GeoIP rules
+After=nftables.service ufw.service
+Before=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/cockpit-geoip/geoipctl.py boot
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
