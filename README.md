@@ -1,41 +1,220 @@
-# Cockpit Firewall 0.5.0 — 高级防火墙管理
+<p align="center">
+  <img src="assets/cockpit-firewall-logo.svg" alt="Cockpit Firewall 标志" width="128">
+</p>
 
-MIT 开源，中文 Cockpit 扩展。目标 Ubuntu 24.04 LTS / Cockpit 362。技术预览：未在真实内核、UFW、Docker 或 Cockpit 浏览器环境执行集成测试，不建议用于生产服务器。
+<h1 align="center">Cockpit Firewall</h1>
 
-## 安装与升级
+<p align="center">面向 Cockpit 的中文主机防火墙管理扩展</p>
 
-仅在有独立 SSH / 云控制台的测试主机操作。安装依赖：`sudo apt install --no-install-recommends nftables unzip`。不要为本插件启用默认 nftables.service，避免其配置清空其他防火墙规则。解压后 `sudo bash install.sh`，重新登录 Cockpit，进入高级防火墙管理。安装不自动启用防护。旧版升级前在旧版确认或撤销所有事务、关闭插件防护，备份 `/var/lib/cockpit-geoip`；保留旧版内部路径及服务名。未验证无缝升级。Docker、UFW、Fail2Ban 为可选已有组件。
+<p align="center"><strong>版本 0.5.0</strong> · MIT 许可 · 目标环境 Ubuntu 24.04 LTS / Cockpit 362</p>
+
+> **技术预览** 目前没有在真实内核、UFW、Docker 和 Cockpit 浏览器环境完成集成测试。请先在有独立 SSH 或云控制台的测试服务器上验证，再考虑用于关键系统。
+
+## 目录
+
+- [项目简介](#项目简介)
+- [功能](#功能)
+- [规则如何生效](#规则如何生效)
+- [安装](#安装)
+- [使用](#使用)
+- [地址库](#地址库)
+- [卸载](#卸载)
+- [紧急恢复](#紧急恢复)
+- [限制与验证](#限制与验证)
+- [许可](#许可)
+
+## 项目简介
+
+Cockpit Firewall 在 Cockpit 中提供主机防火墙状态、访问策略、端口和日志查看界面。插件规则通过 nftables 写入内核。UFW 管理作为独立功能提供，适合已经使用 UFW 的服务器。
+
+插件复用 Cockpit、Python 标准库、nftables、systemd 和 journald，不增加常驻 Web 服务、数据库、Node.js 运行时或外部 CDN。UFW、Docker 和 Fail2Ban 是可选的系统组件。
 
 ## 功能
 
-- 安全概览、UFW 状态及默认策略、原生规则管理、内核表链集合和计数器、监听端口、内核日志、Fail2Ban、Docker 发布端口查看。
-- 地区封禁/仅允许、多条独立地区策略（每条地区、端口、协议、模式，顺序匹配），自定义 IP 规则、可信管理地址、IPv4/IPv6；允许模式需可信管理地址。
-- 新连接按回环/已建立连接/ICMP、可信地址、临时封禁、自定义规则、独立地区策略、主地区策略的顺序处理。例外放行仅跳过本插件，不覆盖 UFW 或 Docker 拒绝。地区来源匹配的是内核 IP，非代理 HTTP 头。
-- 临时 IP/CIDR 封禁使用 nftables 超时集合，不需要清理进程；绝对到期时间重启后重新计算，最大30天。到期配置仍可查看及手动删除。现有连接、可信地址和 ICMP 不被阻断。动态集合元素不纳入静态指纹；手工清空临时集合可能不会被指纹发现。
-- Docker 主动防护（实验性）：指定外部入口和 Docker 桥接出口网卡，匹配原始方向、DNAT 状态及原始发布端口，而非容器内部端口。按顺序设置来源地址例外/拒绝；如需白名单，先设置允许来源，再设置对应地址族全网拒绝。IPv4 和 IPv6 分别配置。其他 DNAT 如果同样使用所指定网卡和端口，也可能匹配。仅适用经过该转发路径的新连接，不覆盖 host 网络、userland-proxy、rootless、Swarm ingress、直接路由、macvlan 或其他非 DNAT 模式。未经真实网络验证。
-- UFW 编辑：支持常见入站/出站/转发、来源及目标 IP/CIDR、来源和目标端口、TCP/UDP/任意协议、网卡、应用配置、日志、备注。读取编号列表后选择规则删除或用表单替换，防止过期编号操作；不自动反向解析所有 UFW 规则语法填充表单。IPv4/IPv6 编号项独立，替换为双栈规则可能产生两项。UFW 停用时编号编辑不可用；自定义 before/after.rules、任意 iptables/nft 命令不提供写入。参考 https://manpages.ubuntu.com/manpages/noble/man8/ufw.8.html 。
-- 插件与 UFW 变更共享排他锁、事务编号、120秒试运行和持久化回滚记录。UFW 修改前备份 `/etc/default/ufw`、`/etc/ufw/ufw.conf`、`/etc/ufw/user.rules`、`/etc/ufw/user6.rules` 的文件内容/权限及启停状态，恢复后重新加载；规则替换不是原子操作。只覆盖插件自身修改的标准 UFW 配置，不是全系统网络快照；外部工具并发修改 UFW 可能被回滚覆盖。事务期间不要使用其他防火墙管理工具。计时包括应用时间，需用新 SSH/Cockpit 连接验证后确认。
-- 历史版本：确认前后保存插件配置和地址库，或 UFW 配置快照；最近30个快照且历史文件总量约64 MiB（保留最新单个快照），支持按类型试运行恢复。插件和 UFW 分别恢复；不是所有系统配置全量备份。日志记录事件、时间、事务、尽力识别操作者、结果及请求/配置摘要；仅 root 本地审计，非防篡改合规审计。身份依赖 loginuid 或 sudo/pkexec 环境，可能未知。滚动保留两份日志文件、UI显示最近500条。
-- 拦截趋势：内核按规则限速记录地区策略拦截日志，按需查询最近24小时最多5000条内核消息，按小时、策略及当前可用地址库匹配的地区聚合；未知/多重匹配明确显示。并非精确拦截总量，历史归属及策略序号可能随配置变化。内核规则计数器可查看，但重载会重置。没有持续采集数据库。
+### 主机访问控制
 
-## 地址库
+- 按国家或地区封禁，也可设置仅允许选定地区。支持 IPv4 与 IPv6。
+- 设置多条独立地区策略。每条策略可以单独指定地区、端口、协议、允许或拒绝模式，并按列表顺序匹配。
+- 添加来源 IP/CIDR 规则和可信管理地址。仅允许模式要求配置可信管理地址。
+- 添加临时 IP/CIDR 封禁。规则由 nftables 超时集合到期清理，无需后台清理进程，最长支持 30 天。
 
-在线来源为 ipverse/country-ip-blocks 当前分支。SHA-256 为记录值，不是上游签名验证。可选每日缓存更新：`sudo systemctl enable --now cockpit-geoip-update.timer`；仅下载缓存，不自动改变生效规则。离线地址库可在配置管理中导入 JSON（最多12MB、20万网段），例如以下**仅用于测试**的文档保留地址（不是实际地区地址）：
+### Docker 转发控制
 
-```json
-{"CN":{"4":["192.0.2.0/24"],"6":["2001:db8::/32"]}}
+可按外部入口网卡、Docker 桥接网卡、来源地址、协议和主机发布端口设置转发规则。规则按列表顺序匹配。配置白名单时，先添加允许来源，再添加对应地址族的全网拒绝规则；IPv4 和 IPv6 分开设置。此功能属于实验性功能，仅匹配指定网络路径上的新 DNAT 连接。
+
+### UFW 管理
+
+查看 UFW 状态、默认策略和规则，并管理常见入站、出站及转发规则。规则支持来源和目标地址、端口、TCP/UDP、网卡、应用配置、日志级别和备注。可读取编号规则后删除或用表单替换。
+
+UFW 的 IPv4 和 IPv6 编号项分别处理。UFW 停用时不能编辑编号规则。插件不会自动把所有 UFW 语法解析回编辑表单。规则替换不是原子操作。自定义 `before.rules`、`after.rules` 和任意 iptables/nft 命令不提供写入界面。UFW 语法可参考 [Ubuntu UFW 手册](https://manpages.ubuntu.com/manpages/noble/man8/ufw.8.html)。
+
+插件策略和 UFW 修改共用排他锁、事务编号、120 秒试运行和持久化回滚记录。试运行计时包含应用配置所需时间。
+
+### 查看、历史与审计
+
+- 查看安全概览、内核表和链、监听端口、容器发布端口、Fail2Ban、内核日志及本地操作记录。
+- 查看地区策略拦截趋势。统计来自限速内核日志采样，不是精确的拦截包总量。
+- 在配置变更前后保存策略快照，支持插件策略和 UFW 配置分别试运行恢复。最多保留 30 个快照，历史文件总量约 64 MiB，最新的单个快照会保留。
+- 插件操作记录保存在本地，仅供管理员查看，不是防篡改审计记录。身份信息可能无法识别。
+
+## 规则如何生效
+
+插件按以下顺序检查新连接：
+
+1. 回环、已建立连接和 ICMP
+2. 可信管理地址
+3. 临时 IP/CIDR 封禁
+4. 自定义 IP 规则
+5. 独立地区策略
+6. 主地区策略
+
+插件中的例外放行只跳过插件自己的限制，仍受 UFW 和 Docker 的规则约束。地区匹配使用内核看到的来源 IP，不会读取反向代理的 HTTP 头。
+
+插件通过 nftables 命令管理自己的规则表。不要为本插件启用默认 `nftables.service`，其系统配置可能清空其他防火墙规则。插件不会自动开启防护，安装完成后需要在界面中配置并应用策略。
+
+## 安装
+
+### 环境要求
+
+- Ubuntu 24.04 LTS，目标 Cockpit 版本为 362。
+- 已安装 Cockpit，并且系统提供 `cockpit-bridge`、Python 3 和 `nft` 命令。
+- 使用 Git 安装时需要 `git`。安装脚本不会替你安装系统依赖。
+- 需要独立 SSH 或云控制台，防止防火墙配置错误时失去远程访问。
+
+### 从 GitHub 安装
+
+```bash
+sudo apt update
+sudo apt install --no-install-recommends git nftables python3
+
+git clone --branch main https://github.com/NanheRoad/cockpit-firewall.git
+cd cockpit-firewall
+sudo bash install.sh
 ```
 
-离线库覆盖全部选定地区时优先使用离线数据。需要恢复在线模式时，通过 SSH 删除 `/var/lib/cockpit-geoip/offline.json`（不影响正在生效的规则），再更新缓存及试运行。下载失败不替换现有配置。地址归属不保证准确或完整。
+如果 Cockpit 尚未设为启动，可启用其 Socket：
 
-## 资源约束
+```bash
+sudo systemctl enable --now cockpit.socket
+```
 
-复用 Cockpit、Python 标准库、系统命令、systemd、journald；无新增常驻应用服务、数据库、Node.js 运行时或外部 CDN。可见页面每60秒刷新状态，其他查询按页面执行。nft 概览使用 terse 模式，内核详情按需读取。日志最多5000条输入/500条展示，地区规则日志限速；相同地区集合复用，限制总集合网段数25万。历史、审计轮换限制磁盘。内核集合仍占内存，加载时有短时 CPU/内存开销，实际峰值未测试。
+安装脚本将 Cockpit 页面放在 `/usr/local/share/cockpit/geoip/`，后端程序放在 `/usr/local/libexec/cockpit-geoip/`，并安装插件的 systemd 单元。安装结束后重新登录 Cockpit，在工具菜单中打开“高级防火墙管理”。
+
+安装不会自动启用插件防护。服务器上的配置、地址库、历史快照和操作记录保存在 `/var/lib/cockpit-geoip/`。在线地址库更新计时器默认不启用。
+
+### 更新
+
+在服务器现有的仓库目录中拉取代码并重新安装页面和 systemd 单元：
+
+```bash
+cd ~/cockpit-firewall
+git pull --ff-only origin main
+sudo bash install.sh
+```
+
+如果仓库目录不在 `~/cockpit-firewall`，请先切换到实际目录。升级旧版本前，先确认或回滚所有待处理事务，关闭插件防护并备份 `/var/lib/cockpit-geoip/`。旧版本升级的无缝迁移尚未验证。
+
+## 使用
+
+### 配置插件策略
+
+1. 登录 Cockpit，打开“高级防火墙管理”。
+2. 在“高级访问控制”中设置主地区策略、可信管理地址，以及需要的自定义或独立策略。
+3. 按需预览规则，再应用策略。
+4. 应用后进入 120 秒试运行。保持当前 SSH 会话或云控制台打开，并用**新的连接**验证 SSH 和 Cockpit 可访问。
+5. 验证成功后确认变更。未确认的插件策略会在试运行超时后自动回滚。
+
+仅允许模式需要可信管理地址。启用前检查地址和接口配置，避免把自己锁在服务器之外。
+
+### 修改 UFW
+
+在“系统防火墙”页管理 UFW 开关、默认策略、日志和规则。UFW 变更同样进入 120 秒试运行，需使用新连接验证后确认。插件会备份以下标准 UFW 文件的内容和权限，并记录启停状态：
+
+- `/etc/default/ufw`
+- `/etc/ufw/ufw.conf`
+- `/etc/ufw/user.rules`
+- `/etc/ufw/user6.rules`
+
+这不是整台主机的防火墙快照。事务期间避免使用其他防火墙管理工具并发修改 UFW，因为外部修改可能被回滚覆盖。
+
+### 地址库更新与离线导入
+
+在线地址库来自 ipverse 的 `country-ip-blocks` 当前分支。插件记录下载内容的 SHA-256，但上游没有提供可验证签名。可选每日缓存更新只下载并缓存地址，不会自动更改正在生效的规则：
+
+```bash
+sudo systemctl enable --now cockpit-geoip-update.timer
+```
+
+也可以在配置管理中导入 JSON。文件上限为 12 MB，最多 20 万个网段。下面的地址是文档保留地址，只适合测试：
+
+```json
+{
+  "CN": {
+    "4": ["192.0.2.0/24"],
+    "6": ["2001:db8::/32"]
+  }
+}
+```
+
+离线地址库覆盖全部选定地区时优先使用离线数据。删除 `/var/lib/cockpit-geoip/offline.json` 可恢复在线模式，之后需更新缓存并试运行策略。下载失败不会替换现有配置。地址归属不保证准确或完整。
+
+## 卸载
+
+在 Git 仓库目录中运行：
+
+```bash
+sudo bash uninstall.sh
+```
+
+脚本会先确认是否卸载，再询问是否清除插件创建的 nftables 规则：
+
+- 回答“是”会清除插件规则。
+- 回答“否”会让当前内核规则保留到下次重启。卸载会移除开机恢复服务，因此这些规则不会在重启后重新加载。
+
+两种选择都会保留 `/var/lib/cockpit-geoip/` 中的本地数据。卸载不会删除 UFW 规则；如果有尚未确认的 UFW 变更，脚本会先回滚该事务。需要删除本地数据时，先确认不再需要配置、地址库、历史记录和操作日志，再手动删除该目录。
 
 ## 紧急恢复
 
-从独立 SSH 或云控制台执行 `sudo /usr/local/libexec/cockpit-geoip/geoipctl.py rollback` 恢复待确认事务；`sudo /usr/local/libexec/cockpit-geoip/geoipctl.py disable` 关闭插件规则（若存在 UFW 待确认事务，会先恢复）。如果插件规则造成故障，可用 `sudo nft delete table inet cockpit_geoip` 清除插件表；需再核对持久化状态，避免重启重新加载。不要执行 flush ruleset。UFW 回滚失败时保留 `/var/lib/cockpit-geoip/pending.json`，不要删除文件；应从独立控制台检查服务和原始备份。卸载运行 `sudo bash uninstall.sh`。脚本会先确认卸载，再询问是否清除插件创建的 nftables 规则；回答“是”会清除规则，回答“否”会让当前内核规则保留到下次重启。卸载不修改 UFW 规则，并保留 `/var/lib/cockpit-geoip` 本地数据。
+通过独立 SSH 或云控制台恢复尚未确认的事务：
 
-## 测试及发布限制
+```bash
+sudo /usr/local/libexec/cockpit-geoip/geoipctl.py rollback
+```
 
-`python3 -m unittest discover -s tests -v`；`node --check ui/app.js`、`node --check ui/inspection.js`；`bash -n install.sh`、`bash -n uninstall.sh`。开发环境缺少 nft/ufw 命令和 CAP_NET_ADMIN，因此单元/模拟测试、语法检查不等于内核规则、真实连通性或浏览器集成验证。发布前必须测试 UFW 开启/关闭/删除/替换及超时恢复、Docker 两向流量和映射端口、临时集合过期、重启恢复、系统防火墙共存和并发操作。不得承诺生产级安全性。
+关闭插件创建的规则：
+
+```bash
+sudo /usr/local/libexec/cockpit-geoip/geoipctl.py disable
+```
+
+如果插件规则造成连接故障，可删除插件自己的 nftables 表：
+
+```bash
+sudo nft delete table inet cockpit_geoip
+```
+
+清除表后还要检查持久化配置，避免服务之后再次加载规则。**不要运行 `nft flush ruleset`**，该命令会删除系统中的其他 nftables 规则。若 UFW 回滚失败，保留 `/var/lib/cockpit-geoip/pending.json`，从独立控制台检查服务和备份。
+
+## 限制与验证
+
+- Docker 规则只覆盖指定入口和桥接网卡上的新 DNAT 转发连接。它不覆盖 host 网络、userland-proxy、rootless、Swarm ingress、直接路由、macvlan 或其他非 DNAT 模式。其他 DNAT 若使用相同网卡和主机端口，也可能匹配。真实网络环境尚未验证。
+- 临时封禁到期时间在重启后重新计算，最多 30 天。手工清空临时集合可能无法被静态规则指纹检测到。
+- 现有连接、可信地址和 ICMP 按策略规则保留。重载规则会重置内核规则计数器。
+- 页面每 60 秒刷新状态。地址集合最多约 25 万个网段，加载规则时会有短时 CPU 和内存开销，实际峰值尚未测试。
+- 日志查询最多读取 5000 条内核消息并显示最多 500 条匹配项。拦截趋势使用限速日志采样，且历史地区归属可能随地址库变化。
+
+开发环境可运行以下检查：
+
+```bash
+python3 -m unittest discover -s tests -v
+node --check ui/app.js
+node --check ui/inspection.js
+bash -n install.sh
+bash -n uninstall.sh
+```
+
+缺少真实内核规则、UFW、Docker 和 Cockpit 浏览器的集成测试时，这些检查不能证明生产环境中的网络行为正确。发布前应在隔离的测试服务器验证 UFW 启停、规则删除和替换、超时回滚、Docker 双向流量、临时集合到期、重启恢复、系统防火墙共存和并发操作。
+
+## 许可
+
+本项目采用 MIT 许可，详见 [LICENSE](LICENSE)。

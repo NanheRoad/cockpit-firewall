@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Cockpit Firewall</title>
+  <desc id="description">A shield with network circuits and a firewall wall</desc>
+  <defs>
+    <linearGradient id="shield" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#172b4d"/>
+      <stop offset="1" stop-color="#091426"/>
+    </linearGradient>
+  </defs>
+  <path d="M128 17 218 51v66c0 59-34 99-90 122-56-23-90-63-90-122V51z"
+        fill="url(#shield)" stroke="#51d8c1" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M77 78h39v34m63-34h-39v34m-12-1v44m-44-60h44m24 0h44"
+        fill="none" stroke="#53d9c5" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="77" cy="78" r="10" fill="#ffbd69" stroke="#0b1930" stroke-width="4"/>
+  <circle cx="179" cy="78" r="10" fill="#63d8ff" stroke="#0b1930" stroke-width="4"/>
+  <circle cx="128" cy="112" r="10" fill="#53d9c5" stroke="#0b1930" stroke-width="4"/>
+  <path d="M75 164h106v45H75z" fill="#10213a" stroke="#63d8ff" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M75 179h106m-71-15v15m35 0v15m-53 0v15m71-15v15"
+        fill="none" stroke="#63d8ff" stroke-width="5" stroke-linecap="round"/>
+  <path d="M128 156v8" stroke="#53d9c5" stroke-width="7" stroke-linecap="round"/>
+</svg>
