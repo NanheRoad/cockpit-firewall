@@ -34,7 +34,7 @@ MIT 开源，中文 Cockpit 扩展。目标 Ubuntu 24.04 LTS / Cockpit 362。技
 
 ## 紧急恢复
 
-从独立 SSH 或云控制台执行 `sudo /usr/local/libexec/cockpit-geoip/geoipctl.py rollback` 恢复待确认事务；`sudo /usr/local/libexec/cockpit-geoip/geoipctl.py disable` 关闭插件规则（若存在 UFW 待确认事务，会先恢复）。如果插件规则造成故障，可用 `sudo nft delete table inet cockpit_geoip` 清除插件表；需再核对持久化状态，避免重启重新加载。不要执行 flush ruleset。UFW 回滚失败时保留 `/var/lib/cockpit-geoip/pending.json`，不要删除文件；应从独立控制台检查服务和原始备份。卸载 `sudo bash uninstall.sh`，保留本地数据。
+从独立 SSH 或云控制台执行 `sudo /usr/local/libexec/cockpit-geoip/geoipctl.py rollback` 恢复待确认事务；`sudo /usr/local/libexec/cockpit-geoip/geoipctl.py disable` 关闭插件规则（若存在 UFW 待确认事务，会先恢复）。如果插件规则造成故障，可用 `sudo nft delete table inet cockpit_geoip` 清除插件表；需再核对持久化状态，避免重启重新加载。不要执行 flush ruleset。UFW 回滚失败时保留 `/var/lib/cockpit-geoip/pending.json`，不要删除文件；应从独立控制台检查服务和原始备份。卸载运行 `sudo bash uninstall.sh`。脚本会先确认卸载，再询问是否清除插件创建的 nftables 规则；回答“是”会清除规则，回答“否”会让当前内核规则保留到下次重启。卸载不修改 UFW 规则，并保留 `/var/lib/cockpit-geoip` 本地数据。
 
 ## 测试及发布限制
 
