@@ -9,17 +9,41 @@ async function call(cmd, data, arg) {
 }
 function msg(text, kind='info') { $('message').textContent=text; $('message').dataset.kind=kind; }
 function mark() { dirty=true; $('draft').textContent='有未保存的修改'; }
+function countryEntries() {
+    return Object.entries(countries).sort(([first],[second]) =>
+        first==='CN'?-1:second==='CN'?1:0
+    );
+}
+function updateSelected() {
+    const summary=$('selected');
+    summary.replaceChildren();
+    const count=document.createElement('strong');
+    count.textContent='已选择 '+chosen.size+' 个地区';
+    summary.append(count);
+    if(!chosen.size)return;
+    const list=document.createElement('div');list.className='selected-countries';
+    const selected=[...chosen].sort((first,second)=>
+        first==='CN'?-1:second==='CN'?1:(countries[first]||first).localeCompare(countries[second]||second,'zh-CN')
+    );
+    for(const cc of selected){
+        const chip=document.createElement('span');chip.className='selected-country';
+        chip.textContent=(countries[cc]||cc)+' ('+cc+')';list.append(chip);
+    }
+    summary.append(list);
+}
 function draw() {
     const q=$('search').value.trim().toLowerCase();
+    const entries=countryEntries().filter(([cc,name])=>(cc+' '+name).toLowerCase().includes(q));
     $('countries').replaceChildren();
-    $('selected').textContent=`已选择 ${chosen.size} 个地区：${[...chosen].map(x=>countries[x]||x).join('、')}`;
-    for (const [cc,name] of Object.entries(countries)) {
-        if (!(cc+' '+name).toLowerCase().includes(q)) continue;
+    updateSelected();
+    for (const [cc,name] of entries) {
         const label=document.createElement('label'), input=document.createElement('input');
-        input.type='checkbox'; input.checked=chosen.has(cc);
-        input.onchange=()=>{input.checked?chosen.add(cc):chosen.delete(cc); mark(); $('selected').textContent=`已选择 ${chosen.size} 个地区：${[...chosen].map(x=>countries[x]||x).join('、')}`;};
-        label.append(input,' '+name+' ('+cc+')'); $('countries').append(label);
+        input.type='checkbox'; input.checked=chosen.has(cc);label.title=name+' ('+cc+')';
+        const text=document.createElement('span');text.textContent=name+' ('+cc+')';
+        input.onchange=()=>{input.checked?chosen.add(cc):chosen.delete(cc);mark();updateSelected();$('selectAllCountries').disabled=entries.every(([code])=>chosen.has(code));};
+        label.append(input,text); $('countries').append(label);
     }
+    $('selectAllCountries').disabled=entries.every(([cc])=>chosen.has(cc));
 }
 function field(tag, values, value, label) {
     const e=document.createElement(tag); e.setAttribute('aria-label',label);
@@ -51,16 +75,18 @@ function controls(){
 function countdown(){if(!state?.pending){$('countdown').textContent='';$('globalCountdown').textContent='';return;}const n=Math.max(0,Math.ceil(state.deadline-Date.now()/1000));$('countdown').textContent=n?`剩余约 ${n} 秒（以服务器为准）`:'等待服务器回滚，请刷新状态';$('globalCountdown').textContent=(state.pendingType==='ufw'?'UFW':'插件策略')+' · '+$('countdown').textContent;}
 async function load(fill=false){
     const s=JSON.parse(await call('status'));state=s;
-    $('status').textContent=({pending:'等待确认',consistent:s.present?'规则正常':'无插件规则',drift:'警告：内核规则与配置不一致',unknown:'旧版配置，尚未核验'})[s.state]||'未知';
+    $('status').textContent=({pending:'等待确认',consistent:s.present?'规则正常':'当前无插件规则',drift:'警告：内核规则与配置不一致',unknown:'旧版配置，尚未核验'})[s.state]||'未知';
     $('status').dataset.kind=s.state; $('v4').textContent=s.counts['4'];$('v6').textContent=s.counts['6'];$('updated').textContent=s.updated||'未下载';$('ufw').textContent=s.ufw;
     if(fill){const c=s.active;for(const k of ['mode','ports'])$(k).value=c[k];$('enabled').checked=c.enabled;$('trusted').value=c.trusted.join('\n');chosen=new Set(c.countries);$('rules').replaceChildren();c.rules.forEach(add);fillExtras(c);draw();dirty=false;$('draft').textContent='与已读取配置一致';if(c.scope!=='input') {dirty=true; $('draft').textContent='旧版转发配置：应用将迁移为仅主机入站';}}
     controls();countdown();
 }
 window.loadFirewallPolicy=(fill=true)=>load(fill);
 function task(fn){return async()=>{if(busy)return;busy=true;controls();msg('正在处理，请勿关闭页面…');try{const result=await fn();msg(result===false?'已取消':'操作完成',result===false?'info':'ok');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}finally{busy=false;controls();}};}
-$('search').oninput=draw;$('add').onclick=()=>{add();mark();};
+$('search').oninput=draw;
+$('selectAllCountries').onclick=()=>{let changed=false;const q=$('search').value.trim().toLowerCase();for(const [cc,name] of countryEntries())if((cc+' '+name).toLowerCase().includes(q)&&!chosen.has(cc)){chosen.add(cc);changed=true;}if(changed)mark();draw();};
+$('add').onclick=()=>{add();mark();};
 for(const id of ['enabled','mode','ports','trusted']) $(id).oninput=mark;
-$('clear').onclick=()=>{chosen.clear();mark();draw();};
+$('clear').onclick=()=>{if(chosen.size){chosen.clear();mark();}draw();};
 $('reload').onclick=task(async()=>{if(dirty&&!confirm('放弃当前草稿并重新读取？'))return false;await load(true);});
 $('preview').onclick=task(async()=>{$('output').textContent=await call('preview',config())||'无插件规则';$('previewbox').open=true;});
 $('apply').onclick=task(async()=>{if(!confirm('请保留 SSH 会话或云控制台。应用后须使用新连接验证，120 秒内确认。继续？'))return false;await call('stage',config());await load(true);});

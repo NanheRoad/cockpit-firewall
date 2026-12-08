@@ -27,30 +27,109 @@
         if(current==='overview') {
             const u=get('ufw'); const n=nftRows();
             const cards=el('div',undefined,sec);cards.className='overview';
-            for(const [label,value] of [['UFW',u?.match(/^Status:\s*(.*)/m)?.[1]||'未知'],['内核表',n.filter(x=>x.table).length],['内核链',n.filter(x=>x.chain).length],['内核规则',n.filter(x=>x.rule).length],['插件一致性',state?.state||'未知']]) {const d=el('div',undefined,cards);el('small',label,d);el('strong',value,d);}
-            const services=get('services'); if(services) table(sec,['服务','运行状态','启动配置'],services.trim().split(/\n\s*\n/).map(block=>{const m=Object.fromEntries(block.split('\n').map(x=>x.split('=')));return [m.Id,m.ActiveState,m.UnitFileState];}));
+            const activeLabels={active:'运行中',inactive:'未运行',failed:'失败',activating:'启动中',deactivating:'停止中',reloading:'重载中',maintenance:'维护中'};
+            const startupLabels={enabled:'开机启动',disabled:'未设开机启动','enabled-runtime':'临时启用','disabled-runtime':'临时禁用',static:'静态服务',masked:'已屏蔽','masked-runtime':'临时屏蔽',alias:'别名',generated:'自动生成',transient:'临时服务',linked:'已链接','linked-runtime':'临时链接',indirect:'间接启动',bad:'配置异常','not-found':'未安装'};
+            const rawUfw=u?.match(/^Status:\s*(.*)/m)?.[1]?.toLowerCase();
+            const ufwLabel=({active:'已启用',inactive:'未启用'})[rawUfw]||'未知';
+            const consistencyLabel=state?.state==='consistent'?(state.present?'规则正常':'当前无插件规则'):({pending:'等待确认',drift:'规则不一致',unknown:'尚未核验'})[state?.state]||'未知';
+            for(const [label,value] of [['UFW',ufwLabel],['内核表',n.filter(x=>x.table).length],['内核链',n.filter(x=>x.chain).length],['内核规则',n.filter(x=>x.rule).length],['插件规则状态',consistencyLabel]]) {const d=el('div',undefined,cards);el('small',label,d);el('strong',value,d);}
+            const services=get('services'); if(services) table(sec,['服务','运行状态','启动配置'],services.trim().split(/\n\s*\n/).map(block=>{const m=Object.fromEntries(block.split('\n').map(x=>x.split('=')));return [m.Id,activeLabels[m.ActiveState]||'未知',startupLabels[m.UnitFileState]||'未知'];}));
         } else if(current==='ufw') {
-            el('p','UFW 变更进入120秒试运行。请保留云控制台或 SSH 连接，并使用新连接验证。',sec);
-            const controls=el('div',undefined,sec);
+            el('p','UFW 变更会进入 120 秒试运行。请保留 SSH 会话或云控制台，并用新连接验证。',sec).className='ufw-safety-note';
             const change=async data=>{if(busy||state?.pending){alert('请先完成当前事务');return;}if(!confirm('修改系统 UFW 并启动自动回滚？'))return;busy=true;try{await call('ufw-change',data);await window.loadFirewallPolicy(false);}catch(e){alert(e.message||String(e));}finally{busy=false;await load();}};
-            for(const [op,label] of [['enable','开启 UFW'],['disable','关闭 UFW'],['reload','重载']]){const b=el('button',label,controls);b.onclick=()=>change({op});}
-            const select=(values,parent)=>{const x=el('select',undefined,parent);for(const v of values){const o=el('option',v,x);o.value=v;}return x;};
-            const policy=select(['deny','allow','reject'],controls), direction=select(['incoming','outgoing','routed'],controls);
-            el('button','修改默认策略',controls).onclick=()=>change({op:'default',policy:policy.value,direction:direction.value});
-            const level=select(['off','low','medium','high','full'],controls);el('button','设置日志级别',controls).onclick=()=>change({op:'logging',level:level.value});
-            const form=el('div',undefined,sec);form.className='grid';
-            const action=select(['allow','deny','reject','limit'],form), dir=select(['in','out'],form), proto=select(['tcp','udp'],form);
-            const src=el('input',undefined,form);src.placeholder='来源 IP/CIDR 或 any';src.value='any';
-            const port=el('input',undefined,form);port.placeholder='端口或范围 8000:8010';
-            for(const del of [false,true]) el('button',del?'删除匹配规则':'添加规则',form).onclick=()=>change({op:'rule',action:action.value,direction:dir.value,protocol:proto.value,source:src.value,port:port.value,delete:del});
-            const editor=el('section',undefined,sec);el('h3','完整端口规则编辑',editor);
-            const fields={};for(const [key,label,opts,initial] of [['action','操作',['allow','deny','reject','limit'],'allow'],['direction','方向',['in','out','route'],'in'],['source','来源',null,'any'],['destination','目标',null,'any'],['port','目标端口',null,''],['protocol','协议',['tcp','udp','any'],'tcp'],['interface','入口或本地方向网卡（可空）',null,''],['out_interface','转发出口网卡',null,''],['source_port','来源端口',null,''],['source_app','来源应用配置',null,''],['destination_app','目标应用配置',null,''],['logging','单规则日志',['off','log','log-all'],'off'],['comment','备注',null,'']]){const l=el('label',label,editor);const f=opts?select(opts,l):el('input',undefined,l);f.value=initial;fields[key]=f;}
+            const select=(options,parent)=>{const x=el('select',undefined,parent);for(const item of options){const [value,label]=Array.isArray(item)?item:[item,item];const o=el('option',label,x);o.value=value;}return x;};
+            const field=(parent,label,control,hint)=>{const l=el('label',label,parent);l.className='ufw-form-field';l.append(control);if(hint)el('small',hint,l);return control;};
+
+            const settings=el('div',undefined,sec);settings.className='ufw-settings';
+            const serviceCard=el('div',undefined,settings);serviceCard.className='ufw-editor-card';
+            el('h3','防火墙开关',serviceCard);
+            const serviceActions=el('div',undefined,serviceCard);serviceActions.className='ufw-button-row';
+            for(const [op,label] of [['enable','开启 UFW'],['disable','关闭 UFW'],['reload','重载规则']]){const b=el('button',label,serviceActions);b.onclick=()=>change({op});}
+
+            const defaults=el('div',undefined,settings);defaults.className='ufw-editor-card';
+            el('h3','默认策略与日志',defaults);
+            const defaultGrid=el('div',undefined,defaults);defaultGrid.className='ufw-default-grid';
+            const policy=select([['deny','拒绝'],['allow','允许'],['reject','拒绝并通知']],document.createDocumentFragment());
+            const direction=select([['incoming','入站'],['outgoing','出站'],['routed','转发']],document.createDocumentFragment());
+            const defaultFields=el('div',undefined,defaultGrid);defaultFields.className='ufw-default-fields';
+            field(defaultFields,'默认动作',policy);field(defaultFields,'流量方向',direction);
+            const defaultButton=el('button','应用默认策略',defaultGrid);defaultButton.className='primary';defaultButton.onclick=()=>change({op:'default',policy:policy.value,direction:direction.value});
+            const logGrid=el('div',undefined,defaultGrid);logGrid.className='ufw-log-fields';
+            const level=select([['off','关闭'],['low','低'],['medium','中'],['high','高'],['full','全部']],document.createDocumentFragment());
+            field(logGrid,'日志级别',level);
+            const logButton=el('button','保存日志级别',logGrid);logButton.onclick=()=>change({op:'logging',level:level.value});
+
+            const common=el('div',undefined,sec);common.className='ufw-editor-card ufw-common-editor';
+            el('h3','常用端口规则',common);
+            el('p','快速添加或删除主机入站、出站端口规则。端口范围使用 UFW 格式，例如 8000:8010。',common).className='hint';
+            const commonFields=el('div',undefined,common);commonFields.className='ufw-field-grid';
+            const action=select([['allow','允许'],['deny','拒绝'],['reject','拒绝并通知'],['limit','限制频率']],commonFields);
+            field(commonFields,'操作',action);
+            const dir=select([['in','入站'],['out','出站']],commonFields);
+            field(commonFields,'方向',dir);
+            const proto=select([['tcp','TCP'],['udp','UDP']],commonFields);
+            field(commonFields,'协议',proto);
+            const src=el('input',undefined,commonFields);src.value='any';src.placeholder='any 或 IP / CIDR';src.autocomplete='off';
+            field(commonFields,'来源地址',src);
+            const port=el('input',undefined,commonFields);port.placeholder='例如 22 或 8000:8010';port.inputMode='text';port.autocomplete='off';
+            field(commonFields,'目标端口',port,'多个端口请分别添加规则。');
+            const commonActions=el('div',undefined,common);commonActions.className='ufw-button-row';
+            const addRule=el('button','添加规则',commonActions);addRule.className='primary';
+            addRule.onclick=()=>change({op:'rule',action:action.value,direction:dir.value,protocol:proto.value,source:src.value,port:port.value,delete:false});
+            const deleteRule=el('button','删除匹配规则',commonActions);deleteRule.className='danger';
+            deleteRule.onclick=()=>change({op:'rule',action:action.value,direction:dir.value,protocol:proto.value,source:src.value,port:port.value,delete:true});
+            el('small','删除时需填写与原规则相同的操作、方向、协议、来源和端口。',common).className='ufw-field-help';
+
+            const editor=el('details',undefined,sec);editor.className='ufw-advanced';
+            el('summary','高级规则 · 地址、端口、网卡、应用配置与日志',editor);
+            el('p','用于需要指定来源端口、目标地址、网卡或 UFW 应用配置的规则。端口字段仅适用于 TCP 或 UDP。',editor).className='hint';
+            el('p','IPv4 与 IPv6 编号项分别显示；新增双栈规则可能产生两项。添加转发规则时请填写正确方向和网卡。',editor).className='hint';
+            const ruleGrid=el('div',undefined,editor);ruleGrid.className='ufw-field-grid';
+            const fields={};
+            const specs=[
+                ['action','操作',[['allow','允许'],['deny','拒绝'],['reject','拒绝并通知'],['limit','限制频率']],'allow'],
+                ['direction','方向',[['in','入站'],['out','出站'],['route','转发']],'in'],
+                ['protocol','协议',[['tcp','TCP'],['udp','UDP'],['any','任意协议']],'tcp'],
+                ['source','来源地址',null,'any'],
+                ['source_port','来源端口',null,''],
+                ['source_app','来源应用配置',null,''],
+                ['destination','目标地址',null,'any'],
+                ['port','目标端口',null,''],
+                ['destination_app','目标应用配置',null,''],
+                ['interface','入口或本地方向网卡',null,''],
+                ['out_interface','转发出口网卡',null,''],
+                ['logging','单规则日志',[['off','关闭'],['log','记录匹配项'],['log-all','记录全部']],'off'],
+                ['comment','备注',null,'']
+            ];
+            for(const [key,label,options,initial] of specs){
+                const f=options?select(options,ruleGrid):el('input',undefined,ruleGrid);
+                f.value=initial;fields[key]=f;
+                const hint=key==='source_port'||key==='port'?'单端口或范围，例如 8000:8010':key==='source_app'||key==='destination_app'?'与同一地址侧的端口二选一':key==='interface'?'可留空；填写接口名，例如 eth0':key==='out_interface'?'仅用于转发规则，可留空':null;
+                field(ruleGrid,label,f,hint);
+            }
             const rule=()=>Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));
-            el('button','新增规则',editor).onclick=()=>change({op:'add-full',rule:rule()});
-            el('p','IPv4 与 IPv6 编号项分别编辑；双栈新增可能产生两条规则。转发规则必须正确填写方向。',editor);const numbered=el('div',undefined,editor);
-            el('button','读取编号规则',editor).onclick=async()=>{try{const n=JSON.parse(await call('ufw-numbered'));numbered.replaceChildren();for(const line of n.text.split('\n')){const m=line.match(/^\[\s*(\d+)\]\s*(.*)/);if(!m)continue;const d=el('div',undefined,numbered);el('span',m[2],d);el('button','删除',d).onclick=()=>change({op:'delete-number',number:Number(m[1]),fingerprint:n.fingerprint});el('button','以表单替换此规则（编号项）',d).onclick=()=>change({op:'edit-number',number:Number(m[1]),fingerprint:n.fingerprint,rule:rule()});}}catch(e){alert(e.message||String(e));}};
-            const tx=el('div',undefined,sec);if(state?.pending){el('p','待确认事务：'+state.transaction,tx);el('button','确认（已用新连接验证）',tx).onclick=async()=>{try{await call('confirm',undefined,state.transaction);await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};el('button','回滚',tx).onclick=async()=>{try{await call('rollback');await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};}
-            const u=get('ufw');if(u){const lines=u.split('\n'); table(sec,['配置项','值'],lines.filter(x=>/^(Status|Logging|Default|New profiles):/.test(x)).map(x=>[x.slice(0,x.indexOf(':')),x.slice(x.indexOf(':')+1).trim()]));table(sec,['目标','操作及方向','来源'],lines.filter(x=>/\s{2,}(ALLOW|DENY|REJECT|LIMIT)\b/.test(x)).map(x=>x.trim().split(/\s{2,}/,3)));raw(sec,u);}
+            const addFull=el('button','新增高级规则',editor);addFull.className='primary';addFull.onclick=()=>change({op:'add-full',rule:rule()});
+            const numberedDetails=el('details',undefined,editor);numberedDetails.className='ufw-numbered';
+            el('summary','查看并编辑编号规则',numberedDetails);
+            el('p','先读取当前编号列表，再选择删除，或用上方高级表单替换指定规则。替换时使用当前表单中的值。',numberedDetails).className='hint';
+            const read=el('button','读取编号规则',numberedDetails);
+            const numbered=el('div',undefined,numberedDetails);
+            read.onclick=async()=>{try{const n=JSON.parse(await call('ufw-numbered'));numbered.replaceChildren();for(const line of n.text.split('\n')){const m=line.match(/^\[\s*(\d+)\]\s*(.*)/);if(!m)continue;const row=el('div',undefined,numbered);row.className='ufw-number-row';el('span',m[2],row);const actions=el('div',undefined,row);actions.className='ufw-button-row';el('button','删除',actions).onclick=()=>change({op:'delete-number',number:Number(m[1]),fingerprint:n.fingerprint});el('button','用当前表单替换',actions).onclick=()=>change({op:'edit-number',number:Number(m[1]),fingerprint:n.fingerprint,rule:rule()});}}catch(e){alert(e.message||String(e));}};
+
+            const tx=el('div',undefined,sec);tx.className='ufw-transaction';if(state?.pending){el('p','待确认事务：'+state.transaction,tx);el('button','确认（已用新连接验证）',tx).onclick=async()=>{try{await call('confirm',undefined,state.transaction);await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};el('button','回滚',tx).onclick=async()=>{try{await call('rollback');await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};}
+            const u=get('ufw');if(u){
+                const lines=u.split('\n');
+                const labelStatus=value=>({active:'已启用',inactive:'未启用'}[value.toLowerCase()]||value);
+                const translate=value=>value.replace(/\b(active|inactive|enabled|disabled|allow|deny|reject|limit|incoming|outgoing|routed|off|low|medium|high|full|skip)\b/gi,word=>({active:'已启用',inactive:'未启用',enabled:'已启用',disabled:'未启用',allow:'允许',deny:'拒绝',reject:'拒绝并通知',limit:'限制频率',incoming:'入站',outgoing:'出站',routed:'转发',off:'关闭',low:'低',medium:'中',high:'高',full:'全部',skip:'跳过'}[word.toLowerCase()]||word));
+                const configLabels={Status:'防火墙状态',Logging:'日志级别',Default:'默认策略', 'New profiles':'新应用配置'};
+                table(sec,['配置项','值'],lines.filter(x=>/^(Status|Logging|Default|New profiles):/.test(x)).map(x=>{const key=x.slice(0,x.indexOf(':'));const value=x.slice(x.indexOf(':')+1).trim();return [configLabels[key]||key,key==='Status'?labelStatus(value):translate(value)];}));
+                const rules=lines.filter(x=>/\s{2,}(ALLOW|DENY|REJECT|LIMIT)\b/.test(x)).map(x=>x.trim().split(/\s{2,}/,3));
+                for(const row of rules)row[1]=row[1].replace(/\b(ALLOW|DENY|REJECT|LIMIT)\b/g,word=>({ALLOW:'允许',DENY:'拒绝',REJECT:'拒绝并通知',LIMIT:'限制频率'}[word]||word)).replace(/\b(IN|OUT|FWD)\b/g,word=>({IN:'入站',OUT:'出站',FWD:'转发'}[word]));
+                table(sec,['目标','操作及方向','来源'],rules);
+                const rawDetails=el('details',undefined,sec);el('summary','UFW 详细状态',rawDetails);
+                const detailText=u.replace(/^Status:/gm,'防火墙状态：').replace(/^Logging:/gm,'日志级别：').replace(/^Default:/gm,'默认策略：').replace(/^New profiles:/gm,'新应用配置：').replace(/^To\s+Action\s+From\s*$/gm,'目标\t操作及方向\t来源');
+                raw(rawDetails,translate(detailText));
+            }
         } else if(current==='nft') {
             const n=nftRows();table(sec,['地址族','表','链','挂钩','默认策略'],n.filter(x=>x.chain).map(x=>{const c=x.chain;return [c.family,c.table,c.name,c.hook,c.policy];}));
             table(sec,['地址族','表','链','表达式'],n.filter(x=>x.rule).map(x=>{const r=x.rule;return [r.family,r.table,r.chain,r.expr];}));

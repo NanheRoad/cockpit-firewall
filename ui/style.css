@@ -5,3 +5,44 @@ main{max-width:1240px}header,.section-head,.actions{display:flex;justify-content
 .extra-row label {flex:1 1 120px;min-width:0;}
 .extra-row input,.extra-row select {width:100%;box-sizing:border-box;}
 progress {display:block;width:100%;max-width:420px;margin:.3rem 0 .8rem;}
+
+/* Country selection */
+.country-actions,.country-tools,.ufw-button-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.country-tools{margin:10px 0;color:GrayText;font-size:13px}
+.country-tools input{flex:1 1 280px;min-width:180px;margin:0}
+.selected-summary{display:grid;gap:8px;margin:12px 0;font-size:14px}
+.selected-countries{display:flex;flex-wrap:wrap;gap:6px;max-height:72px;overflow:auto;padding:2px}
+.selected-country{padding:3px 8px;border:1px solid #8884;border-radius:999px;background:#8881;font-size:12px}
+.countries{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 12px}
+.countries label{display:flex;align-items:center;gap:8px;min-width:0;min-height:34px;margin:0;padding:4px 2px;white-space:nowrap}
+.countries input[type=checkbox]{flex:none;margin:0}
+.countries label span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+/* UFW rule editor */
+.ufw-safety-note{padding:12px 14px;border-left:4px solid #c58a2b;background:#c58a2b12;border-radius:4px}
+.ufw-settings{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(360px,1.2fr);gap:12px;margin:16px 0}
+.ufw-editor-card{min-width:0;padding:16px;border:1px solid #8884;border-radius:8px;background:Canvas}
+.ufw-editor-card h3,.ufw-advanced h3{margin:0 0 12px;font-size:16px}
+.ufw-settings .ufw-button-row{align-items:center}
+.ufw-default-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,.7fr);gap:12px;align-items:end}
+.ufw-default-fields,.ufw-log-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ufw-form-field{display:flex;flex-direction:column;gap:4px;min-width:0;margin:0;font-size:13px;font-weight:600}
+.ufw-form-field input,.ufw-form-field select{margin:0;font-size:14px;font-weight:400}
+.ufw-form-field small{color:GrayText;font-size:12px;font-weight:400;line-height:1.45}
+.ufw-field-help{display:block;margin-top:10px;color:GrayText;font-size:12px;line-height:1.45}
+.ufw-field-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px 14px;align-items:start;margin:14px 0}
+.ufw-common-editor .hint,.ufw-advanced .hint{margin:6px 0 14px}
+.ufw-button-row{margin-top:14px}
+.ufw-button-row .primary{border-color:#1769aa}
+.ufw-button-row .danger{border-color:#c54b4b}
+.ufw-advanced{margin:16px 0;padding:16px;border:1px solid #8885;border-radius:8px}
+.ufw-advanced>summary,.ufw-numbered>summary{cursor:pointer;font-weight:600}
+.ufw-advanced[open]>summary,.ufw-numbered[open]>summary{margin-bottom:10px}
+.ufw-numbered{margin:18px 0 8px;padding-top:14px;border-top:1px solid #8884}
+.ufw-number-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #8884}
+.ufw-number-row>span{overflow-wrap:anywhere}
+.ufw-number-row .ufw-button-row{margin:0}
+.ufw-transaction{margin:14px 0;padding:12px;border-radius:6px;background:#c58a2b12}
+.ufw-transaction p{font-weight:600}
+@media(max-width:800px){.ufw-settings{grid-template-columns:1fr}.ufw-default-grid{grid-template-columns:1fr}.ufw-number-row{grid-template-columns:1fr}}
+@media(max-width:600px){.country-actions{width:100%}.country-tools{align-items:stretch;flex-direction:column}.country-tools input{flex-basis:auto}.countries{grid-template-columns:1fr}.ufw-default-fields,.ufw-log-fields{grid-template-columns:1fr}.ufw-field-grid{grid-template-columns:1fr}}
