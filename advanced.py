@@ -27,14 +27,18 @@ def ufw_args(c):
 
 
 def fail2ban(run, request):
+    if not isinstance(request, dict): raise ValueError('请求必须为对象')
     jail=request.get('jail',''); op=request.get('op')
     exe='/usr/bin/fail2ban-client'
     if op=='list': return run(exe,'status')
     if not isinstance(jail,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}',jail) or jail.startswith('-'): raise ValueError('Jail 名称无效')
     if op=='status': return run(exe,'status',jail)
     if op in ('banip','unbanip'):
-        ip=str(ipaddress.ip_address(request['ip']))
-        return run(exe,'set',jail,op,ip)
+        value=request.get('ip')
+        if not isinstance(value,str) or not value: raise ValueError('IP 地址无效')
+        try: address=str(ipaddress.ip_address(value))
+        except ValueError: raise ValueError('IP 地址无效') from None
+        return run(exe,'set',jail,op,address)
     raise ValueError('不支持的 Fail2Ban 操作')
 
 
