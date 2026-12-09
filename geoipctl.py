@@ -189,7 +189,8 @@ def status(active, pending):
     if Path('/usr/sbin/ufw').exists():
         try: ufw = run('/usr/sbin/ufw','status','verbose')
         except Exception as e: ufw = '读取失败：'+str(e)
-    return {'active':active['config'],'updated':active['data'].get('updated'),'counts':{v:len(active['data'].get(v,[])) for v in ('4','6')},'pending':bool(pending),'transaction':pending.get('id') if pending else None,'deadline':pending.get('deadline') if pending else None,'pendingType':('ufw' if pending.get('ufw') is not None else 'plugin') if pending else None,'state':state,'present':bool(actual),'ufw':ufw}
+    cached = read('cache.json', {})
+    return {'active':active['config'],'updated':active['data'].get('updated'),'cacheUpdated':cached.get('updated'),'counts':{v:len(active['data'].get(v,[])) for v in ('4','6')},'pending':bool(pending),'transaction':pending.get('id') if pending else None,'deadline':pending.get('deadline') if pending else None,'pendingType':('ufw' if pending.get('ufw') is not None else 'plugin') if pending else None,'state':state,'present':bool(actual),'ufw':ufw}
 
 
 def main():
@@ -239,9 +240,28 @@ def main():
             print(json.dumps(trends(run,per),ensure_ascii=False)); return
         if cmd == 'export':
             print(json.dumps(active['config'],ensure_ascii=False)); return
+        if cmd == 'ufw-export':
+            print(json.dumps(ufw_snapshot(run),ensure_ascii=False)); return
         if cmd == 'previous':
             print(json.dumps(read('previous.json',EMPTY)['config'],ensure_ascii=False)); return
         if cmd == 'status': print(json.dumps(status(active,pending),ensure_ascii=False)); return
+        if cmd == 'cache-update':
+            raw=sys.stdin.read(1_000_001)
+            if len(raw)>1_000_000: raise ValueError('配置过大')
+            c=validate(json.loads(raw))
+            if pending: raise ValueError('请先确认或回滚当前变更')
+            selected=codes(c)
+            if not selected:
+                print('当前策略没有选择地区，无需更新地址库'); return
+            fcntl.flock(lock,fcntl.LOCK_UN)
+            local=read('offline.json',{})
+            d=bundle(c,local) if all(cc in local for cc in selected) else download(c)
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            if read('pending.json'): raise ValueError('已有待确认变更，请先处理后再更新地址库')
+            atomic(BASE/'cache.json',d)
+            audit('cache-refresh',countries=selected)
+            print('地址库缓存已更新；尚未修改或试运行防火墙规则。')
+            return
         if cmd == 'live': print(run(NFT,'list','table','inet',TABLE) if exists() else '无插件规则'); return
         if cmd == 'audit':
             lines=[]
@@ -288,21 +308,21 @@ def main():
                 save_history(uuid.uuid4().hex,pending['active'])
                 save_history(pending['id'],active)
             remove('pending.json'); audit('confirm',transaction=pending['id']); return
-        if cmd not in ('preview','stage','refresh'): raise ValueError('未知命令')
+        if cmd not in ('preview','stage'): raise ValueError('未知命令')
         if pending: raise ValueError('请先确认或回滚当前变更')
-        if cmd=='refresh': c=validate(active['config'])
-        else:
-            raw=sys.stdin.read(1_000_001)
-            if len(raw)>1_000_000: raise ValueError('配置过大')
-            c=validate(json.loads(raw))
+        raw=sys.stdin.read(1_000_001)
+        if len(raw)>1_000_000: raise ValueError('配置过大')
+        c=validate(json.loads(raw))
         d=active['data']
         cached=read('cache.json',{})
-        if cmd=='refresh' and set(cached.get('per_country',{}))==set(codes(c)): d=cached
+        if set(cached.get('per_country',{}))==set(codes(c)): d=cached
         fcntl.flock(lock,fcntl.LOCK_UN)
         if codes(c):
             local=read('offline.json',{})
             if all(cc in local for cc in codes(c)): d=bundle(c,local)
-            elif (cmd=='refresh' and d is not cached) or set(d.get('per_country',{}))!=set(codes(c)): d=download(c)
+            elif set(d.get('per_country',{}))!=set(codes(c)):
+                if cmd=='stage': raise ValueError('所选地区的地址库尚未缓存，请先点击“更新地址库”')
+                d=download(c)
             else:
                 updated=d.get('updated'); d=bundle(c,d['per_country']); d['updated']=updated
         else: d={}

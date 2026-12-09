@@ -193,14 +193,44 @@
             const search=el('input',undefined,sec);search.placeholder='搜索 IP、端口、协议或事件';search.setAttribute('aria-label','筛选日志');const out=el('div',undefined,sec);
             const draw=()=>{out.replaceChildren();const rows=(entries||[]).filter(x=>JSON.stringify(x).toLowerCase().includes(search.value.toLowerCase()));table(out,current==='logs'?['时间','来源','目标','端口','协议','原始消息']:['时间','事件','事务','操作者（尽力识别）','详情'],rows.map(x=>current==='logs'?[x.time?new Date(Number(x.time)/1000).toLocaleString():'—',x.source,x.destination,x.port,x.protocol,x.message]:[x.time?new Date(x.time*1000).toLocaleString():'—',x.event,x.transaction,x.actor,x]));};search.oninput=draw;draw();
         } else if(current==='config') {
-            const u=get('ufw_config'); if(u!==null)raw(sec,u);el('h3','插件持久化策略',sec);if(state) {table(sec,['配置项','值'],Object.entries(state.active));raw(sec,state.active);
-            el('button','导出策略 JSON',sec).onclick=async()=>{try{const blob=new Blob([await call('export')],{type:'application/json'});const a=el('a',undefined,sec);a.href=URL.createObjectURL(blob);a.download='cockpit-firewall-policy.json';a.click();URL.revokeObjectURL(a.href);a.remove();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
-            const history=el('div',undefined,sec);el('button','查看历史版本（最近30版）',sec).onclick=async()=>{try{history.replaceChildren();for(const h of JSON.parse(await call('history'))){const d=el('details',undefined,history);el('summary',new Date(h.time*1000).toLocaleString()+' '+(h.kind==='ufw'?'UFW':'插件策略')+' '+h.id,d);raw(d,h.config);el('button','恢复并试运行',d).onclick=async()=>{if(!confirm('恢复该版本并放弃未保存的插件策略草稿？'))return;try{await call('history-stage',h.id);await window.loadFirewallPolicy();current='policy';render();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};}}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
-            const file=el('input',undefined,sec);file.type='file';file.accept='.json,application/json';el('button','导入离线地址库（JSON）',sec).onclick=async()=>{try{if(!file.files[0]||file.files[0].size>12000000)throw Error('请选择不超过12MB的JSON文件');await call('offline-import',JSON.parse(await file.files[0].text()));alert('已缓存；应用策略时生效');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
-            const input=el('textarea',undefined,sec);input.placeholder='粘贴策略 JSON，或读取上次确认前的配置';
-            el('button','读取上一版本',sec).onclick=async()=>{try{input.value=await call('previous');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
-            el('button','导入并试运行',sec).onclick=async()=>{if(!confirm('导入策略并启动120秒试运行？'))return;try{await call('stage',JSON.parse(input.value));await window.loadFirewallPolicy();current='policy';render();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
-            }else el('p','尚未读取插件配置',sec);
+            el('p','高级防火墙（nftables）和系统防火墙（UFW）分别备份、导入。导入会先启动 120 秒试运行；验证连接正常后，再到对应页面保存。',sec).className='config-intro';
+            const cards=el('div',undefined,sec);cards.className='config-grid';
+            const advanced=el('section',undefined,cards);advanced.className='config-card';
+            el('h3','高级防火墙策略 · nftables',advanced);
+            el('p','包含地区访问、自定义 IP、Docker 端口和临时封禁策略。地址库网段不包含在配置文件中；试运行前需确保所选地区已有缓存，未缓存时先点“更新地址库”。',advanced).className='hint';
+            const advancedExport=el('button','导出高级策略 JSON',advanced);advancedExport.className='primary';
+            advancedExport.onclick=async()=>{try{const data=JSON.stringify(JSON.parse(await call('export')),null,2);const blob=new Blob([data],{type:'application/json'});const a=el('a',undefined,document.body);a.href=URL.createObjectURL(blob);a.download='cockpit-firewall-advanced.json';a.click();URL.revokeObjectURL(a.href);a.remove();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+            const advancedDetails=el('details',undefined,advanced);advancedDetails.className='config-import';
+            el('summary','导入高级策略',advancedDetails);
+            el('p','选择导出的策略文件，或粘贴 JSON。导入会在 nftables 中试运行 120 秒，不会立即永久保存。',advancedDetails).className='hint';
+            const advancedFile=el('input',undefined,advancedDetails);advancedFile.type='file';advancedFile.accept='.json,application/json';
+            const advancedText=el('textarea',undefined,advancedDetails);advancedText.rows=6;advancedText.placeholder='也可以在这里粘贴高级策略 JSON';
+            const advancedActions=el('div',undefined,advancedDetails);advancedActions.className='config-actions';
+            const previous=el('button','读取上次确认的策略',advancedActions);previous.onclick=async()=>{try{advancedText.value=await call('previous');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+            const advancedImport=el('button','导入并试运行',advancedActions);advancedImport.className='primary';
+            advancedImport.onclick=async()=>{try{if(state?.pending)throw Error('请先处理当前试运行变更');let source=advancedText.value;if(advancedFile.files[0]){if(advancedFile.files[0].size>1_000_000)throw Error('高级策略文件不能超过1MB');source=await advancedFile.files[0].text();}if(!source.trim())throw Error('请选择文件或粘贴策略 JSON');const config=JSON.parse(source);if(!confirm('将导入高级防火墙策略并启动 120 秒试运行。请保留现有连接，并用新连接验证。继续吗？'))return;await call('stage',config);await window.loadFirewallPolicy();current='policy';render();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+            if(state?.active){const details=el('details',undefined,advanced);el('summary','查看当前已保存的策略 JSON',details);raw(details,state.active);}
+
+            const ufwCard=el('section',undefined,cards);ufwCard.className='config-card';
+            el('h3','系统防火墙 · UFW',ufwCard);
+            el('p','备份包含 UFW 配置文件和启用状态。导入会通过 UFW 启动 120 秒试运行，并自动回滚未保存的改动。',ufwCard).className='hint';
+            const ufwExport=el('button','导出 UFW 规则备份',ufwCard);ufwExport.className='primary';
+            ufwExport.onclick=async()=>{try{const data=JSON.stringify(JSON.parse(await call('ufw-export')),null,2);const blob=new Blob([data],{type:'application/json'});const a=el('a',undefined,document.body);a.href=URL.createObjectURL(blob);a.download='cockpit-firewall-ufw.json';a.click();URL.revokeObjectURL(a.href);a.remove();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+            const ufwFile=el('input',undefined,ufwCard);ufwFile.type='file';ufwFile.accept='.json,application/json';
+            const ufwImport=el('button','导入 UFW 备份并试运行',ufwCard);ufwImport.onclick=async()=>{try{if(state?.pending)throw Error('请先处理当前试运行变更');if(!ufwFile.files[0]||ufwFile.files[0].size>12_000_000)throw Error('请选择不超过12MB的 UFW JSON 备份');const snapshot=JSON.parse(await ufwFile.files[0].text());if(!confirm('导入将替换 UFW 配置，并恢复备份中的启用或关闭状态，随后启动 120 秒试运行。请保留现有连接，并用新连接验证。继续吗？'))return;await call('ufw-change',{op:'restore-import',snapshot});await window.loadFirewallPolicy(false);await load();msg('UFW 规则已进入 120 秒试运行；请验证后到“系统防火墙”页保存。','ok');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+            const u=get('ufw_config',ufwCard);if(u!==null){const details=el('details',undefined,ufwCard);el('summary','查看当前 UFW 附加规则',details);raw(details,u);}
+
+            const historyCard=el('section',undefined,cards);historyCard.className='config-card';
+            el('h3','历史版本',historyCard);
+            el('p','查看最近保存的高级策略和 UFW 配置，并将选中的版本恢复为一次试运行。',historyCard).className='hint';
+            const history=el('div',undefined,historyCard);
+            el('button','读取最近 30 个版本',historyCard).onclick=async()=>{try{history.replaceChildren();for(const h of JSON.parse(await call('history'))){const d=el('details',undefined,history);el('summary',new Date(h.time*1000).toLocaleString()+' · '+(h.kind==='ufw'?'UFW':'高级策略')+' · '+h.id,d);const view=el('details',undefined,d);el('summary','查看版本摘要',view);raw(view,h.config);el('button','恢复并试运行',d).onclick=async()=>{if(state?.pending){msg('请先处理当前试运行变更','error');return;}if(!confirm('恢复此版本并启动 120 秒试运行？'))return;try{await call('history-stage',h.id);await window.loadFirewallPolicy();current='policy';render();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};}}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+
+            const offlineCard=el('section',undefined,cards);offlineCard.className='config-card';
+            el('h3','离线地址库',offlineCard);
+            el('p','导入按地区代码组织的 JSON IP 网段。该地址库只缓存数据；试运行时会在规则中使用。',offlineCard).className='hint';
+            const offlineFile=el('input',undefined,offlineCard);offlineFile.type='file';offlineFile.accept='.json,application/json';
+            const offlineImport=el('button','导入离线地址库',offlineCard);offlineImport.onclick=async()=>{try{if(!offlineFile.files[0]||offlineFile.files[0].size>12_000_000)throw Error('请选择不超过12MB的 JSON 文件');await call('offline-import',JSON.parse(await offlineFile.files[0].text()));msg('离线地址库已缓存；尚未更改防火墙规则。','ok');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
         }
     }
     async function load(){if(busy)return;busy=true;error='';render();try{if(current==='trends')entries=JSON.parse(await call('trends'));else if(current==='logs')entries=JSON.parse(await call('logs'));else if(current==='audit'){entries=(await call('audit')).split('\n').flatMap(x=>{try{return [JSON.parse(x)];}catch{return [];}}).reverse();}else if(current==='docker')entries=JSON.parse(await call('docker'));else if(current==='fail2ban')entries=await call('fail2ban',{op:'list'});else snapshot=JSON.parse(await call('inspect',undefined,current));}catch(e){error=e.message||String(e);}finally{busy=false;render();}}

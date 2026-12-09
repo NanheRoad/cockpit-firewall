@@ -152,9 +152,31 @@ def ufw_restore(run, snapshot):
     if snapshot['enabled']: run('/usr/sbin/ufw','reload')
 
 
+def validate_ufw_snapshot(snapshot):
+    if not isinstance(snapshot,dict) or set(snapshot)!={'enabled','files'} or type(snapshot['enabled']) is not bool:
+        raise ValueError('UFW 备份格式无效')
+    files=snapshot['files']
+    if not isinstance(files,dict) or set(files)!=set(UFW_FILES): raise ValueError('UFW 备份文件列表无效')
+    for data in files.values():
+        if data is None: continue
+        if not isinstance(data,dict) or set(data)!={'data','mode','uid','gid'}: raise ValueError('UFW 备份文件字段无效')
+        if type(data['mode']) is not int or data['mode'] not in (0o400,0o440,0o444,0o600,0o640,0o644):
+            raise ValueError('UFW 备份权限无效')
+        if type(data['uid']) is not int or type(data['gid']) is not int or data['uid']!=0 or data['gid']!=0:
+            raise ValueError('UFW 配置文件必须由 root 拥有')
+        if not isinstance(data['data'],str): raise ValueError('UFW 备份内容无效')
+        try: content=base64.b64decode(data['data'],validate=True)
+        except Exception as exc: raise ValueError('UFW 备份不是有效的 Base64') from exc
+        if len(content)>2_000_000: raise ValueError('UFW 配置文件超过大小限制')
+    return snapshot
+
+
 def ufw_mutate(run, request):
     from advanced import ufw_args
     if not isinstance(request,dict): raise ValueError('UFW 请求必须为对象')
+    if request.get('op')=='restore-import':
+        if set(request)!={'op','snapshot'}: raise ValueError('UFW 导入请求字段无效')
+        return ufw_restore(run,validate_ufw_snapshot(request['snapshot']))
     if request.get('op') not in ('delete-number','edit-number','add-full'):
         return run('/usr/sbin/ufw',*ufw_args(request))
     op=request['op']; exe='/usr/sbin/ufw'

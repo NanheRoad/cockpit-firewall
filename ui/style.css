@@ -71,3 +71,22 @@ progress {display:block;width:100%;max-width:420px;margin:.3rem 0 .8rem;}
 .ufw-transaction p{font-weight:600}
 @media(max-width:800px){.ufw-settings{grid-template-columns:1fr}.ufw-default-grid{grid-template-columns:1fr}.ufw-number-row{grid-template-columns:1fr}}
 @media(max-width:600px){.country-actions{width:100%}.country-tools{align-items:stretch;flex-direction:column}.country-tools input{flex-basis:auto}.countries{grid-template-columns:1fr}.ufw-default-fields,.ufw-log-fields{grid-template-columns:1fr}.ufw-field-grid{grid-template-columns:1fr}}
+
+/* Firewall engine and configuration backup cards */
+.engine-note{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;margin:12px 0 18px;padding:12px 14px;border-inline-start:4px solid #1769aa;border-radius:5px;background:#1769aa10}
+.engine-note strong{color:#1769aa}
+.engine-note span{line-height:1.5}
+.action-hint{margin:0 0 8px}
+.config-intro{max-width:78ch;color:GrayText;line-height:1.55}
+.config-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-top:14px}
+.config-card{min-width:0;margin:0;padding:18px;border:1px solid #8884;border-radius:9px;background:Canvas}
+.config-card h3{margin:0 0 8px;font-size:17px}
+.config-card>.hint{min-height:3em;line-height:1.5}
+.config-card input[type=file]{margin:12px 0}
+.config-card textarea{min-height:130px;resize:vertical;font:13px ui-monospace,monospace}
+.config-card details{margin:12px 0;padding-top:10px;border-top:1px solid #8884}
+.config-card summary{cursor:pointer;font-weight:600}
+.config-card details[open]>summary{margin-bottom:8px}
+.config-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.config-actions button{margin:0}
+@media(max-width:600px){.config-grid{grid-template-columns:1fr}.config-card{padding:14px}.engine-note{align-items:flex-start;flex-direction:column}}

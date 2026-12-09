@@ -76,12 +76,12 @@ function countdown(){if(!state?.pending){$('countdown').textContent='';$('global
 async function load(fill=false){
     const s=JSON.parse(await call('status'));state=s;
     $('status').textContent=({pending:'试运行中，待保存',consistent:s.present?'规则正常':'当前无插件规则',drift:'警告：内核规则与配置不一致',unknown:'旧版配置，尚未核验'})[s.state]||'未知';
-    $('status').dataset.kind=s.state; $('v4').textContent=s.counts['4'];$('v6').textContent=s.counts['6'];$('updated').textContent=s.updated||'未下载';$('ufw').textContent=s.ufw;
+    $('status').dataset.kind=s.state; $('v4').textContent=s.counts['4'];$('v6').textContent=s.counts['6'];$('updated').textContent=s.cacheUpdated||s.updated||'未下载';$('ufw').textContent=s.ufw;
     if(fill){const c=s.active;for(const k of ['mode','ports'])$(k).value=c[k];$('enabled').checked=c.enabled;$('trusted').value=c.trusted.join('\n');chosen=new Set(c.countries);$('rules').replaceChildren();c.rules.forEach(add);fillExtras(c);draw();dirty=false;$('draft').textContent=s.pending?'有待保存的试运行变更':'与已保存配置一致';if(c.scope!=='input') {dirty=true; $('draft').textContent='旧版转发配置：应用将迁移为仅主机入站';}}
     controls();countdown();
 }
 window.loadFirewallPolicy=(fill=true)=>load(fill);
-function task(fn){return async()=>{if(busy)return;busy=true;controls();msg('正在处理，请勿关闭页面…');try{const result=await fn();msg(result===false?'已取消':'操作完成',result===false?'info':'ok');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}finally{busy=false;controls();}};}
+function task(fn){return async()=>{if(busy)return;busy=true;controls();msg('正在处理，请勿关闭页面…');try{const result=await fn();msg(result===false?'已取消':typeof result==='string'?result:'操作完成',result===false?'info':'ok');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}finally{busy=false;controls();}};}
 $('search').oninput=draw;
 $('selectAllCountries').onclick=()=>{let changed=false;const q=$('search').value.trim().toLowerCase();for(const [cc,name] of countryEntries())if((cc+' '+name).toLowerCase().includes(q)&&!chosen.has(cc)){chosen.add(cc);changed=true;}if(changed)mark();draw();};
 $('add').onclick=()=>{add();mark();};
@@ -94,7 +94,7 @@ $('confirm').onclick=task(async()=>{if(!confirm('已用新的 SSH 或 Cockpit �
 $('rollback').onclick=task(async()=>{await call('rollback');await load(true);});
 $('disable').onclick=task(async()=>{if(!confirm('紧急清除插件全部规则（不修改 UFW）？'))return false;await call('disable');await load(true);});
 $('globalConfirm').onclick=$('confirm').onclick; $('globalRollback').onclick=$('rollback').onclick;
-$('refresh').onclick=task(async()=>{if(dirty){msg('请先保存或放弃草稿');return false;}await call('refresh');await load(true);});
+$('refresh').onclick=task(async()=>{const result=await call('cache-update',config());await load(false);return result.trim()||'地址库缓存已更新；防火墙规则未更改。';});
 $('livebtn').onclick=task(async()=>{$('live').textContent=await call('live');});
 $('auditbtn').onclick=task(async()=>{$('audit').textContent=await call('audit');});
 const extraSchemas = {
