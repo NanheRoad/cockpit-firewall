@@ -192,7 +192,8 @@ def ufw_mutate(run, request):
             result+=['app',app]
         if port:
             if r['protocol']=='any': raise ValueError('端口规则需指定协议')
-            result+=['port',ports(port.replace(':','-')).replace('-',':').replace(' ','')]
+            if not isinstance(port,str) or not re.fullmatch(r'[0-9]{1,5}(?:[:-][0-9]{1,5})?',port): raise ValueError('端口必须为单个端口或范围')
+            result+=['port',ports(port.replace(':','-')).replace('-',':')]
         return result
     args+=['from',*endpoint(r['source'],r.get('source_port',''),r.get('source_app','')),'to',*endpoint(r['destination'],r['port'],r.get('destination_app',''))]
     comment=r.get('comment','')

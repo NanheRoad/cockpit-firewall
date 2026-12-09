@@ -24,6 +24,16 @@ class Extras(unittest.TestCase):
         self.assertEqual(run.call_count,1)
     def test_ufw_delete(self):
         raw='[ 1] 22 ALLOW Anywhere'; run=Mock(return_value=raw);ufw_mutate(run,{'op':'delete-number','number':1,'fingerprint':fingerprint(raw)});run.assert_called_with('/usr/sbin/ufw','--force','delete','1')
+    def test_ufw_port_list_rejected(self):
+        run=Mock(return_value='ok')
+        for port in ('22,80','22-40-60','22:','abc'):
+            r=dict(action='allow',direction='in',source='any',destination='any',port=port,protocol='tcp',interface='')
+            with self.assertRaises(ValueError): ufw_mutate(run,{'op':'add-full','rule':r})
+        self.assertEqual(run.call_count,0)
+    def test_ufw_port_range(self):
+        run=Mock(return_value='ok')
+        r=dict(action='allow',direction='in',source='any',destination='any',port='8000:8010',protocol='tcp',interface='')
+        ufw_mutate(run,{'op':'add-full','rule':r}); self.assertIn('8000:8010',run.call_args.args)
     def test_docker_injection(self):
         c=dict(DEFAULT,docker_rules=[dict(interface='eth0"',bridge='docker0',source='192.0.2.1',proto='tcp',ports='8080',action='drop')]);
         with self.assertRaises(ValueError): extended(c)
