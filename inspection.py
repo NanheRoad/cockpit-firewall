@@ -27,22 +27,55 @@ def inspect(run, page=None):
     return result
 
 
-def logs(run):
-    raw = run('/usr/bin/journalctl', '-k', '-n', '5000', '-o', 'json', '--no-pager')
-    records = []
-    for line in raw.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        msg = row.get('MESSAGE', '')
-        if not isinstance(msg, str) or not re.search(r'\bUFW\b|\b(?:DROP|REJECT|BLOCK)\b|\bIN=.*\bOUT=', msg, re.I):
-            continue
-        fields = dict(re.findall(r'\b([A-Z]+)=([^\s]+)', msg))
-        records.append({'time': row.get('__REALTIME_TIMESTAMP'), 'message': msg,
-                        'source': fields.get('SRC'), 'destination': fields.get('DST'),
-                        'port': fields.get('DPT'), 'protocol': fields.get('PROTO')})
-    return records[-500:][::-1]
+def logs(run, request=None):
+    if request is None: request={}
+    if not isinstance(request,dict) or set(request)-{'cursor','limit','query'}: raise ValueError('日志分页参数无效')
+    limit=request.get('limit',50)
+    if type(limit) is not int or not 1<=limit<=100: raise ValueError('每页日志数量无效')
+    cursor=request.get('cursor')
+    if cursor is not None and (not isinstance(cursor,str) or not cursor or len(cursor)>4096 or any(ord(ch)<32 for ch in cursor)):
+        raise ValueError('日志游标无效，请刷新后重试')
+    query=request.get('query','')
+    if not isinstance(query,str) or len(query)>200: raise ValueError('日志筛选内容过长')
+
+    # journalctl returns only a bounded page of firewall-related kernel records.
+    # If a search is active, scan at most five bounded batches to find matches.
+    batch_size=max(limit+1,min(200,limit*2))
+    pattern='[Uu][Ff][Ww]|[Dd][Rr][Oo][Pp]|[Rr][Ee][Jj][Ee][Cc][Tt]|[Bb][Ll][Oo][Cc][Kk]|[Ii][Nn]=.*[Oo][Uu][Tt]='
+    search=query.casefold()
+    found=[]; scan_cursor=cursor; may_have_more=False
+
+    def convert(row):
+        msg=row.get('MESSAGE','')
+        if not isinstance(msg,str) or not re.search(r'\bUFW\b|\b(?:DROP|REJECT|BLOCK)\b|\bIN=.*\bOUT=',msg,re.I): return None
+        fields=dict(re.findall(r'\b([A-Z]+)=([^\s]+)',msg))
+        record={'time':row.get('__REALTIME_TIMESTAMP'),'message':msg,'source':fields.get('SRC'),
+                'destination':fields.get('DST'),'port':fields.get('DPT'),'protocol':fields.get('PROTO')}
+        return record if not search or search in json.dumps(record,ensure_ascii=False).casefold() else None
+
+    for _ in range(5):
+        args=['/usr/bin/journalctl','-k','--reverse','-n',str(batch_size),'-o','json','--no-pager','--grep='+pattern]
+        if scan_cursor: args.append('--cursor='+scan_cursor)
+        raw=run(*args)
+        rows=[]
+        for line in raw.splitlines():
+            try: rows.append(json.loads(line))
+            except ValueError: continue
+        new_rows=[row for row in rows if row.get('__CURSOR')!=scan_cursor]
+        if not new_rows:
+            may_have_more=False
+            break
+        for row in new_rows:
+            scan_cursor=row.get('__CURSOR') or scan_cursor
+            record=convert(row)
+            if record is not None: found.append((record,scan_cursor))
+            if len(found)>limit:
+                return {'rows':[item[0] for item in found[:limit]],'nextCursor':found[limit-1][1],'hasMore':True}
+        may_have_more=len(rows)>=batch_size
+        if not may_have_more: break
+
+    return {'rows':[item[0] for item in found[:limit]],
+            'nextCursor':scan_cursor if may_have_more else None,'hasMore':may_have_more}
 
 
 def trends(run, per=None):

@@ -202,7 +202,10 @@ def main():
     if cmd == 'inspect':
         print(json.dumps(inspect(run,sys.argv[2] if len(sys.argv)>2 else None), ensure_ascii=False)); return
     if cmd == 'logs':
-        print(json.dumps(logs(run), ensure_ascii=False)); return
+        raw=sys.stdin.read(8193)
+        if len(raw)>8192: raise ValueError('日志分页参数过大')
+        request=json.loads(raw) if raw else {}
+        print(json.dumps(logs(run,request), ensure_ascii=False)); return
     # Download outside the transaction lock; recheck active state before mutation.
     with (BASE/'lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
