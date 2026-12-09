@@ -14,7 +14,28 @@
         rows.forEach(row=>{const tr=el('tr',undefined,body);row.forEach(x=>el('td',typeof x==='object'&&x!==null?JSON.stringify(x):String(x??'—'),tr));});
         if(!rows.length) el('p','暂无记录',parent);
     }
-    function get(key) { const r=snapshot?.[key]; if(!r?.ok){el('p',r?.error||'尚未读取',panel);return null;} return r.value; }
+    function indicator(parent, label, kind) {
+        const badge = el('span', label, parent);
+        badge.className = 'status-indicator';
+        badge.dataset.kind = kind;
+    }
+    function showError(parent, label, detail) {
+        const notice = el('div', undefined, parent);
+        notice.className = 'inspection-error';
+        notice.setAttribute('role', 'alert');
+        indicator(notice, label, 'error');
+        el('p', detail, notice);
+    }
+    function get(key, parent=panel) {
+        const result = snapshot?.[key];
+        if (result?.ok) return result.value;
+        if (result) showError(parent, '读取失败', result.error);
+        else if (!busy && !error) el('p', '尚未读取', parent);
+        return null;
+    }
+    function ufwState(output) {
+        return output?.match(/^Status:[ \t]*(active|inactive)[ \t]*$/mi)?.[1].toLowerCase();
+    }
     function nftRows() { return get('nft')?.nftables||[]; }
     function render() {
         policy.hidden=current!=='policy'; panel.hidden=current==='policy';
@@ -23,26 +44,38 @@
         panel.replaceChildren(); const sec=el('section',undefined,panel);
         el('h2',tabs.find(x=>x[0]===current)[1],sec);
         const refresh=el('button',busy?'读取中…':'刷新数据',sec); refresh.disabled=busy;refresh.onclick=load;
-        if(error)el('p',error,sec);
+        if (error) {
+            const missingDocker = current === 'docker' && /\[Errno 2\].*['"]\/usr\/bin\/docker['"]/.test(error);
+            showError(sec, missingDocker ? 'Docker 未安装' : '读取失败', error);
+        }
         if(current==='overview') {
             const u=get('ufw'); const n=nftRows();
             const cards=el('div',undefined,sec);cards.className='overview';
             const activeLabels={active:'运行中',inactive:'未运行',failed:'失败',activating:'启动中',deactivating:'停止中',reloading:'重载中',maintenance:'维护中'};
             const startupLabels={enabled:'开机启动',disabled:'未设开机启动','enabled-runtime':'临时启用','disabled-runtime':'临时禁用',static:'静态服务',masked:'已屏蔽','masked-runtime':'临时屏蔽',alias:'别名',generated:'自动生成',transient:'临时服务',linked:'已链接','linked-runtime':'临时链接',indirect:'间接启动',bad:'配置异常','not-found':'未安装'};
-            const rawUfw=u?.match(/^Status:\s*(.*)/m)?.[1]?.toLowerCase();
+            const rawUfw=ufwState(u);
             const ufwLabel=({active:'已启用',inactive:'未启用'})[rawUfw]||'未知';
             const consistencyLabel=state?.state==='consistent'?(state.present?'规则正常':'当前无插件规则'):({pending:'试运行中，待保存',drift:'规则不一致',unknown:'尚未核验'})[state?.state]||'未知';
             for(const [label,value] of [['UFW',ufwLabel],['内核表',n.filter(x=>x.table).length],['内核链',n.filter(x=>x.chain).length],['内核规则',n.filter(x=>x.rule).length],['插件规则状态',consistencyLabel]]) {const d=el('div',undefined,cards);el('small',label,d);el('strong',value,d);}
             const services=get('services'); if(services) table(sec,['服务','运行状态','启动配置'],services.trim().split(/\n\s*\n/).map(block=>{const m=Object.fromEntries(block.split('\n').map(x=>x.split('=')));return [m.Id,activeLabels[m.ActiveState]||'未知',startupLabels[m.UnitFileState]||'未知'];}));
         } else if(current==='ufw') {
             el('p','UFW 变更会进入 120 秒试运行。请保留 SSH 会话或云控制台，并用新连接验证。',sec).className='ufw-safety-note';
-            const change=async data=>{if(busy||state?.pending){alert('请先完成当前事务');return;}if(!confirm('修改系统 UFW 并启动自动回滚？'))return;busy=true;try{await call('ufw-change',data);await window.loadFirewallPolicy(false);}catch(e){alert(e.message||String(e));}finally{busy=false;await load();}};
+            const change=async data=>{if(busy||state?.pending){alert('请先完成当前事务');return;}if(!confirm('修改系统 UFW 并启动自动回滚？'))return;busy=true;try{await call('ufw-change',data);await window.loadFirewallPolicy(false);}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}finally{busy=false;await load();}};
             const select=(options,parent)=>{const x=el('select',undefined,parent);for(const item of options){const [value,label]=Array.isArray(item)?item:[item,item];const o=el('option',label,x);o.value=value;}return x;};
             const field=(parent,label,control,hint)=>{const l=el('label',label,parent);l.className='ufw-form-field';l.append(control);if(hint)el('small',hint,l);return control;};
 
             const settings=el('div',undefined,sec);settings.className='ufw-settings';
             const serviceCard=el('div',undefined,settings);serviceCard.className='ufw-editor-card';
             el('h3','防火墙开关',serviceCard);
+            const ufw = get('ufw', serviceCard);
+            const firewallState = ufwState(ufw);
+            const statusLine = el('p', 'UFW ', serviceCard);
+            statusLine.setAttribute('role', 'status');
+            if (busy) indicator(statusLine, '读取中', 'neutral');
+            else if (error || snapshot?.ufw?.ok === false) indicator(statusLine, '读取失败', 'error');
+            else if (firewallState === 'active') indicator(statusLine, '运行', 'running');
+            else if (firewallState === 'inactive') indicator(statusLine, '未启用', 'neutral');
+            else indicator(statusLine, '状态未知', 'neutral');
             const serviceActions=el('div',undefined,serviceCard);serviceActions.className='ufw-button-row';
             for(const [op,label] of [['enable','开启 UFW'],['disable','关闭 UFW'],['reload','重载规则']]){const b=el('button',label,serviceActions);b.onclick=()=>change({op});}
 
@@ -114,16 +147,16 @@
             el('p','先读取当前编号列表，再选择删除，或用上方高级表单替换指定规则。替换时使用当前表单中的值。',numberedDetails).className='hint';
             const read=el('button','读取编号规则',numberedDetails);
             const numbered=el('div',undefined,numberedDetails);
-            read.onclick=async()=>{try{const n=JSON.parse(await call('ufw-numbered'));numbered.replaceChildren();for(const line of n.text.split('\n')){const m=line.match(/^\[\s*(\d+)\]\s*(.*)/);if(!m)continue;const row=el('div',undefined,numbered);row.className='ufw-number-row';el('span',m[2],row);const actions=el('div',undefined,row);actions.className='ufw-button-row';el('button','删除',actions).onclick=()=>change({op:'delete-number',number:Number(m[1]),fingerprint:n.fingerprint});el('button','用当前表单替换',actions).onclick=()=>change({op:'edit-number',number:Number(m[1]),fingerprint:n.fingerprint,rule:rule()});}}catch(e){alert(e.message||String(e));}};
+            read.onclick=async()=>{try{const n=JSON.parse(await call('ufw-numbered'));numbered.replaceChildren();for(const line of n.text.split('\n')){const m=line.match(/^\[\s*(\d+)\]\s*(.*)/);if(!m)continue;const row=el('div',undefined,numbered);row.className='ufw-number-row';el('span',m[2],row);const actions=el('div',undefined,row);actions.className='ufw-button-row';el('button','删除',actions).onclick=()=>change({op:'delete-number',number:Number(m[1]),fingerprint:n.fingerprint});el('button','用当前表单替换',actions).onclick=()=>change({op:'edit-number',number:Number(m[1]),fingerprint:n.fingerprint,rule:rule()});}}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
 
-            const tx=el('div',undefined,sec);tx.className='ufw-transaction';
-            if(state?.pending){
+            if(state?.pendingType==='ufw'){
+                const tx=el('div',undefined,sec);tx.className='ufw-transaction';
                 el('p','UFW 规则正在试运行：'+state.transaction,tx);
                 const save=el('button','保存 UFW 变更',tx);save.className='primary';
-                save.onclick=async()=>{if(!confirm('已用新的 SSH 或 Cockpit 连接验证通过？保存后会停止自动回滚。'))return;try{await call('confirm',undefined,state.transaction);await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};
-                el('button','回滚试运行',tx).onclick=async()=>{try{await call('rollback');await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};
+                save.onclick=async()=>{if(!confirm('已用新的 SSH 或 Cockpit 连接验证通过？保存后会停止自动回滚。'))return;try{await call('confirm',undefined,state.transaction);await window.loadFirewallPolicy();await load();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+                el('button','回滚试运行',tx).onclick=async()=>{try{await call('rollback');await window.loadFirewallPolicy();await load();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
             }
-            const u=get('ufw');if(u){
+            const u=ufw;if(u){
                 const lines=u.split('\n');
                 const labelStatus=value=>({active:'已启用',inactive:'未启用'}[value.toLowerCase()]||value);
                 const translate=value=>value.replace(/\b(active|inactive|enabled|disabled|allow|deny|reject|limit|incoming|outgoing|routed|off|low|medium|high|full|skip)\b/gi,word=>({active:'已启用',inactive:'未启用',enabled:'已启用',disabled:'未启用',allow:'允许',deny:'拒绝',reject:'拒绝并通知',limit:'限制频率',incoming:'入站',outgoing:'出站',routed:'转发',off:'关闭',low:'低',medium:'中',high:'高',full:'全部',skip:'跳过'}[word.toLowerCase()]||word));
@@ -145,25 +178,28 @@
             const p=get('ports');if(p!==null)table(sec,['协议','状态','接收队列','发送队列','本地地址','对端地址','进程'],p.trim().split('\n').filter(Boolean).map(x=>{const m=x.trim().match(/^(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);return m?m.slice(1):[x];}));
          } else if(current==='docker') {
             el('p','容器端口映射。主动防护请在高级访问控制中设置指定入口网卡及发布端口。',sec);
-            table(sec,['容器','容器端口','主机绑定'],(entries||[]).flatMap(x=>Object.entries(x.ports||{}).map(([p,v])=>[x.name,p,v])));
+            if (!busy && !error && entries) {
+                indicator(sec, '读取成功', 'running');
+                table(sec,['容器','容器端口','主机绑定'],entries.flatMap(x=>Object.entries(x.ports||{}).map(([p,v])=>[x.name,p,v])));
+            }
         } else if(current==='fail2ban') {
             el('p','使用已安装的 Fail2Ban；插件不会自行安装或启用服务。',sec);
             const jail=el('input',undefined,sec);jail.placeholder='Jail 名称，例如 sshd';
             const ip=el('input',undefined,sec);ip.placeholder='IP 地址';
             const output=el('pre',entries||'',sec);
-            for(const [op,label] of [['status','查看 Jail'],['banip','封禁 IP'],['unbanip','解除封禁']])el('button',label,sec).onclick=async()=>{if(op!=='status'&&!confirm('确认修改 Fail2Ban 封禁状态？'))return;try{output.textContent=await call('fail2ban',{op,jail:jail.value,ip:ip.value});}catch(e){output.textContent=e.message||String(e);}};
+            for(const [op,label] of [['status','查看 Jail'],['banip','封禁 IP'],['unbanip','解除封禁']])el('button',label,sec).onclick=async()=>{if(op!=='status'&&!confirm('确认修改 Fail2Ban 封禁状态？'))return;try{output.textContent=await call('fail2ban',{op,jail:jail.value,ip:ip.value});}catch(e){output.textContent='';msg('操作失败：'+(e.message||String(e)),'error');}};
         } else if(current==='trends'){el('p','近24小时内核日志采样，按UTC小时、策略及当前地址库匹配的地区统计。仅为限速日志采样，不是精确拦截包数；未收录来源显示未知，历史归属可能变化。',sec);table(sec,['小时 UTC','策略编号','来源地区','采样条数'],(entries||[]).map(x=>[x.hour,x.policy,x.country,x.samples]));for(const x of entries||[]){const d=el('div',undefined,sec);el('span',x.hour+' / '+x.policy+' / '+x.country+'：'+x.samples,d);const bar=el('progress',undefined,d);bar.max=Math.max(1,...entries.map(e=>e.samples));bar.value=x.samples;} } else if(current==='logs'||current==='audit') {
             el('p',current==='logs'?'最近 5000 条内核日志中的最多 500 条匹配记录；无日志不代表没有拦截。':'插件本地操作记录（非防篡改审计）',sec);
             const search=el('input',undefined,sec);search.placeholder='搜索 IP、端口、协议或事件';search.setAttribute('aria-label','筛选日志');const out=el('div',undefined,sec);
             const draw=()=>{out.replaceChildren();const rows=(entries||[]).filter(x=>JSON.stringify(x).toLowerCase().includes(search.value.toLowerCase()));table(out,current==='logs'?['时间','来源','目标','端口','协议','原始消息']:['时间','事件','事务','操作者（尽力识别）','详情'],rows.map(x=>current==='logs'?[x.time?new Date(Number(x.time)/1000).toLocaleString():'—',x.source,x.destination,x.port,x.protocol,x.message]:[x.time?new Date(x.time*1000).toLocaleString():'—',x.event,x.transaction,x.actor,x]));};search.oninput=draw;draw();
         } else if(current==='config') {
             const u=get('ufw_config'); if(u!==null)raw(sec,u);el('h3','插件持久化策略',sec);if(state) {table(sec,['配置项','值'],Object.entries(state.active));raw(sec,state.active);
-            el('button','导出策略 JSON',sec).onclick=async()=>{try{const blob=new Blob([await call('export')],{type:'application/json'});const a=el('a',undefined,sec);a.href=URL.createObjectURL(blob);a.download='cockpit-firewall-policy.json';a.click();URL.revokeObjectURL(a.href);a.remove();}catch(e){alert(e.message||String(e));}};
-            const history=el('div',undefined,sec);el('button','查看历史版本（最近30版）',sec).onclick=async()=>{try{history.replaceChildren();for(const h of JSON.parse(await call('history'))){const d=el('details',undefined,history);el('summary',new Date(h.time*1000).toLocaleString()+' '+(h.kind==='ufw'?'UFW':'插件策略')+' '+h.id,d);raw(d,h.config);el('button','恢复并试运行',d).onclick=async()=>{if(!confirm('恢复该版本并放弃未保存的插件策略草稿？'))return;try{await call('history-stage',h.id);await window.loadFirewallPolicy();current='policy';render();}catch(e){alert(e.message||String(e));}};}}catch(e){alert(e.message||String(e));}};
-            const file=el('input',undefined,sec);file.type='file';file.accept='.json,application/json';el('button','导入离线地址库（JSON）',sec).onclick=async()=>{try{if(!file.files[0]||file.files[0].size>12000000)throw Error('请选择不超过12MB的JSON文件');await call('offline-import',JSON.parse(await file.files[0].text()));alert('已缓存；应用策略时生效');}catch(e){alert(e.message||String(e));}};
+            el('button','导出策略 JSON',sec).onclick=async()=>{try{const blob=new Blob([await call('export')],{type:'application/json'});const a=el('a',undefined,sec);a.href=URL.createObjectURL(blob);a.download='cockpit-firewall-policy.json';a.click();URL.revokeObjectURL(a.href);a.remove();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+            const history=el('div',undefined,sec);el('button','查看历史版本（最近30版）',sec).onclick=async()=>{try{history.replaceChildren();for(const h of JSON.parse(await call('history'))){const d=el('details',undefined,history);el('summary',new Date(h.time*1000).toLocaleString()+' '+(h.kind==='ufw'?'UFW':'插件策略')+' '+h.id,d);raw(d,h.config);el('button','恢复并试运行',d).onclick=async()=>{if(!confirm('恢复该版本并放弃未保存的插件策略草稿？'))return;try{await call('history-stage',h.id);await window.loadFirewallPolicy();current='policy';render();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};}}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+            const file=el('input',undefined,sec);file.type='file';file.accept='.json,application/json';el('button','导入离线地址库（JSON）',sec).onclick=async()=>{try{if(!file.files[0]||file.files[0].size>12000000)throw Error('请选择不超过12MB的JSON文件');await call('offline-import',JSON.parse(await file.files[0].text()));alert('已缓存；应用策略时生效');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
             const input=el('textarea',undefined,sec);input.placeholder='粘贴策略 JSON，或读取上次确认前的配置';
-            el('button','读取上一版本',sec).onclick=async()=>{try{input.value=await call('previous');}catch(e){alert(e.message||String(e));}};
-            el('button','导入并试运行',sec).onclick=async()=>{if(!confirm('导入策略并启动120秒试运行？'))return;try{await call('stage',JSON.parse(input.value));await window.loadFirewallPolicy();current='policy';render();}catch(e){alert(e.message||String(e));}};
+            el('button','读取上一版本',sec).onclick=async()=>{try{input.value=await call('previous');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
+            el('button','导入并试运行',sec).onclick=async()=>{if(!confirm('导入策略并启动120秒试运行？'))return;try{await call('stage',JSON.parse(input.value));await window.loadFirewallPolicy();current='policy';render();}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
             }else el('p','尚未读取插件配置',sec);
         }
     }

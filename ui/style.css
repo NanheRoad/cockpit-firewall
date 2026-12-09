@@ -6,6 +6,31 @@ main{max-width:1240px}header,.section-head,.actions{display:flex;justify-content
 .extra-row input,.extra-row select {width:100%;box-sizing:border-box;}
 progress {display:block;width:100%;max-width:420px;margin:.3rem 0 .8rem;}
 
+.status-indicator {
+    display:inline-flex;
+    align-items:center;
+    gap:.5em;
+    font-weight:600;
+}
+.status-indicator::before {
+    content:"";
+    width:.65em;
+    height:.65em;
+    border-radius:50%;
+    background:currentColor;
+}
+.status-indicator[data-kind="neutral"] {color:GrayText}
+.status-indicator[data-kind="running"] {color:#27834e;color:light-dark(#147440,#73dfa0)}
+.status-indicator[data-kind="error"],.inspection-error {color:#c43c49;color:light-dark(#aa242d,#ff969c)}
+.inspection-error {
+    margin:12px 0;
+    padding:12px 14px;
+    border-inline-start:4px solid currentColor;
+    border-radius:4px;
+    background:light-dark(#fff1f2,#331d23);
+}
+.inspection-error p {margin:4px 0 0;overflow-wrap:anywhere;white-space:pre-wrap}
+
 /* Country selection */
 .country-actions,.country-tools,.ufw-button-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .country-tools{margin:10px 0;color:GrayText;font-size:13px}
