@@ -71,3 +71,8 @@ progress {display:block;width:100%;max-width:420px;margin:.3rem 0 .8rem;}
 .ufw-transaction p{font-weight:600}
 @media(max-width:800px){.ufw-settings{grid-template-columns:1fr}.ufw-default-grid{grid-template-columns:1fr}.ufw-number-row{grid-template-columns:1fr}}
 @media(max-width:600px){.country-actions{width:100%}.country-tools{align-items:stretch;flex-direction:column}.country-tools input{flex-basis:auto}.countries{grid-template-columns:1fr}.ufw-default-fields,.ufw-log-fields{grid-template-columns:1fr}.ufw-field-grid{grid-template-columns:1fr}}
+
+/* Read-only verdict explainer */
+.explain-form{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:end}
+.explain-form input,.explain-form select{margin:0}
+@media(max-width:650px){.explain-form{grid-template-columns:1fr 1fr}}
