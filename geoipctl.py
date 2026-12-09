@@ -195,6 +195,7 @@ def status(active, pending):
 def main():
     if os.geteuid() != 0: raise PermissionError('需要管理员权限')
     os.umask(0o077); BASE.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if len(sys.argv) < 2: raise ValueError('缺少命令，可用命令见 README')
     cmd = sys.argv[1]
     if cmd == 'docker':
         print(json.dumps(docker_info(run),ensure_ascii=False)); return
@@ -202,6 +203,12 @@ def main():
         print(json.dumps(inspect(run,sys.argv[2] if len(sys.argv)>2 else None), ensure_ascii=False)); return
     if cmd == 'logs':
         print(json.dumps(logs(run), ensure_ascii=False)); return
+    if cmd == 'explain':
+        # Read-only: explains the saved policy or a draft sent by the page, no lock needed.
+        from explain import explain_request
+        raw=sys.stdin.read(1_000_001)
+        if len(raw)>1_000_000: raise ValueError('请求过大')
+        print(json.dumps(explain_request(json.loads(raw), read('active.json', EMPTY)), ensure_ascii=False)); return
     # Download outside the transaction lock; recheck active state before mutation.
     with (BASE/'lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)

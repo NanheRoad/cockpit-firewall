@@ -89,6 +89,17 @@ for(const id of ['enabled','mode','ports','trusted']) $(id).oninput=mark;
 $('clear').onclick=()=>{if(chosen.size){chosen.clear();mark();}draw();};
 $('reload').onclick=task(async()=>{if(dirty&&!confirm('放弃当前草稿并重新读取？'))return false;await load(true);});
 $('preview').onclick=task(async()=>{$('output').textContent=await call('preview',config())||'无插件规则';$('previewbox').open=true;});
+$('explainProto').onchange=()=>{const icmp=$('explainProto').value==='icmp';$('explainPort').disabled=icmp;if(icmp)$('explainPort').value='';};
+$('explainBtn').onclick=task(async()=>{
+    const source=$('explainSource').value.trim();
+    if(!source)throw Error('请输入来源地址');
+    const text=$('explainPort').value.trim(), port=text?Number(text):null;
+    if(text&&(!Number.isInteger(port)||port<1||port>65535))throw Error('端口必须是 1 到 65535 的整数');
+    const result=JSON.parse(await call('explain',{source,port,proto:$('explainProto').value,config:config()}));
+    const reason=result.reason==='policy'?'没有规则命中，链默认策略为 '+result.action:result.reason==='empty'?'尚未生成规则':'命中第 '+result.rule+' 条规则';
+    $('explainOut').textContent=(result.action==='drop'?'拦截':'放行')+' · '+reason+(result.logged?' · 会记录日志':'')+'\n'+JSON.stringify(result,null,2);
+    $('explainbox').open=true;
+});
 $('apply').onclick=task(async()=>{if(!confirm('开始 120 秒试运行？请保留当前 SSH 会话或云控制台，并用新的连接验证规则。'))return false;await call('stage',config());await load(true);});
 $('confirm').onclick=task(async()=>{if(!confirm('已用新的 SSH 或 Cockpit 连接验证通过？保存后会保留本次规则并停止自动回滚。'))return false;await call('confirm',undefined,state.transaction);await load(true);});
 $('rollback').onclick=task(async()=>{await call('rollback');await load(true);});
