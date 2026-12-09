@@ -72,12 +72,12 @@ function controls(){
     $('editor').disabled=busy||pending;
     $('globalTransaction').hidden=!pending; $('globalConfirm').disabled=busy||!pending; $('globalRollback').disabled=busy||!pending;
 }
-function countdown(){if(!state?.pending){$('countdown').textContent='';$('globalCountdown').textContent='';return;}const n=Math.max(0,Math.ceil(state.deadline-Date.now()/1000));$('countdown').textContent=n?`剩余约 ${n} 秒（以服务器为准）`:'等待服务器回滚，请刷新状态';$('globalCountdown').textContent=(state.pendingType==='ufw'?'UFW':'插件策略')+' · '+$('countdown').textContent;}
+function countdown(){if(!state?.pending){$('countdown').textContent='';$('globalCountdown').textContent='';return;}const n=Math.max(0,Math.ceil(state.deadline-Date.now()/1000));const message=n?`试运行剩余约 ${n} 秒。验证通过后点击“保存”，超时自动回滚。`:'试运行已超时，等待服务器回滚，请刷新状态';$('countdown').textContent=message;$('globalCountdown').textContent=(state.pendingType==='ufw'?'UFW 变更':'地区访问规则')+' · '+message;}
 async function load(fill=false){
     const s=JSON.parse(await call('status'));state=s;
-    $('status').textContent=({pending:'等待确认',consistent:s.present?'规则正常':'当前无插件规则',drift:'警告：内核规则与配置不一致',unknown:'旧版配置，尚未核验'})[s.state]||'未知';
+    $('status').textContent=({pending:'试运行中，待保存',consistent:s.present?'规则正常':'当前无插件规则',drift:'警告：内核规则与配置不一致',unknown:'旧版配置，尚未核验'})[s.state]||'未知';
     $('status').dataset.kind=s.state; $('v4').textContent=s.counts['4'];$('v6').textContent=s.counts['6'];$('updated').textContent=s.updated||'未下载';$('ufw').textContent=s.ufw;
-    if(fill){const c=s.active;for(const k of ['mode','ports'])$(k).value=c[k];$('enabled').checked=c.enabled;$('trusted').value=c.trusted.join('\n');chosen=new Set(c.countries);$('rules').replaceChildren();c.rules.forEach(add);fillExtras(c);draw();dirty=false;$('draft').textContent='与已读取配置一致';if(c.scope!=='input') {dirty=true; $('draft').textContent='旧版转发配置：应用将迁移为仅主机入站';}}
+    if(fill){const c=s.active;for(const k of ['mode','ports'])$(k).value=c[k];$('enabled').checked=c.enabled;$('trusted').value=c.trusted.join('\n');chosen=new Set(c.countries);$('rules').replaceChildren();c.rules.forEach(add);fillExtras(c);draw();dirty=false;$('draft').textContent=s.pending?'有待保存的试运行变更':'与已保存配置一致';if(c.scope!=='input') {dirty=true; $('draft').textContent='旧版转发配置：应用将迁移为仅主机入站';}}
     controls();countdown();
 }
 window.loadFirewallPolicy=(fill=true)=>load(fill);
@@ -89,8 +89,8 @@ for(const id of ['enabled','mode','ports','trusted']) $(id).oninput=mark;
 $('clear').onclick=()=>{if(chosen.size){chosen.clear();mark();}draw();};
 $('reload').onclick=task(async()=>{if(dirty&&!confirm('放弃当前草稿并重新读取？'))return false;await load(true);});
 $('preview').onclick=task(async()=>{$('output').textContent=await call('preview',config())||'无插件规则';$('previewbox').open=true;});
-$('apply').onclick=task(async()=>{if(!confirm('请保留 SSH 会话或云控制台。应用后须使用新连接验证，120 秒内确认。继续？'))return false;await call('stage',config());await load(true);});
-$('confirm').onclick=task(async()=>{if(!confirm('已用新连接验证 SSH 和 Cockpit 可访问？'))return false;await call('confirm',undefined,state.transaction);await load(true);});
+$('apply').onclick=task(async()=>{if(!confirm('开始 120 秒试运行？请保留当前 SSH 会话或云控制台，并用新的连接验证规则。'))return false;await call('stage',config());await load(true);});
+$('confirm').onclick=task(async()=>{if(!confirm('已用新的 SSH 或 Cockpit 连接验证通过？保存后会保留本次规则并停止自动回滚。'))return false;await call('confirm',undefined,state.transaction);await load(true);});
 $('rollback').onclick=task(async()=>{await call('rollback');await load(true);});
 $('disable').onclick=task(async()=>{if(!confirm('紧急清除插件全部规则（不修改 UFW）？'))return false;await call('disable');await load(true);});
 $('globalConfirm').onclick=$('confirm').onclick; $('globalRollback').onclick=$('rollback').onclick;

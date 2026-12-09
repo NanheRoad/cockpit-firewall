@@ -31,7 +31,7 @@
             const startupLabels={enabled:'开机启动',disabled:'未设开机启动','enabled-runtime':'临时启用','disabled-runtime':'临时禁用',static:'静态服务',masked:'已屏蔽','masked-runtime':'临时屏蔽',alias:'别名',generated:'自动生成',transient:'临时服务',linked:'已链接','linked-runtime':'临时链接',indirect:'间接启动',bad:'配置异常','not-found':'未安装'};
             const rawUfw=u?.match(/^Status:\s*(.*)/m)?.[1]?.toLowerCase();
             const ufwLabel=({active:'已启用',inactive:'未启用'})[rawUfw]||'未知';
-            const consistencyLabel=state?.state==='consistent'?(state.present?'规则正常':'当前无插件规则'):({pending:'等待确认',drift:'规则不一致',unknown:'尚未核验'})[state?.state]||'未知';
+            const consistencyLabel=state?.state==='consistent'?(state.present?'规则正常':'当前无插件规则'):({pending:'试运行中，待保存',drift:'规则不一致',unknown:'尚未核验'})[state?.state]||'未知';
             for(const [label,value] of [['UFW',ufwLabel],['内核表',n.filter(x=>x.table).length],['内核链',n.filter(x=>x.chain).length],['内核规则',n.filter(x=>x.rule).length],['插件规则状态',consistencyLabel]]) {const d=el('div',undefined,cards);el('small',label,d);el('strong',value,d);}
             const services=get('services'); if(services) table(sec,['服务','运行状态','启动配置'],services.trim().split(/\n\s*\n/).map(block=>{const m=Object.fromEntries(block.split('\n').map(x=>x.split('=')));return [m.Id,activeLabels[m.ActiveState]||'未知',startupLabels[m.UnitFileState]||'未知'];}));
         } else if(current==='ufw') {
@@ -116,7 +116,13 @@
             const numbered=el('div',undefined,numberedDetails);
             read.onclick=async()=>{try{const n=JSON.parse(await call('ufw-numbered'));numbered.replaceChildren();for(const line of n.text.split('\n')){const m=line.match(/^\[\s*(\d+)\]\s*(.*)/);if(!m)continue;const row=el('div',undefined,numbered);row.className='ufw-number-row';el('span',m[2],row);const actions=el('div',undefined,row);actions.className='ufw-button-row';el('button','删除',actions).onclick=()=>change({op:'delete-number',number:Number(m[1]),fingerprint:n.fingerprint});el('button','用当前表单替换',actions).onclick=()=>change({op:'edit-number',number:Number(m[1]),fingerprint:n.fingerprint,rule:rule()});}}catch(e){alert(e.message||String(e));}};
 
-            const tx=el('div',undefined,sec);tx.className='ufw-transaction';if(state?.pending){el('p','待确认事务：'+state.transaction,tx);el('button','确认（已用新连接验证）',tx).onclick=async()=>{try{await call('confirm',undefined,state.transaction);await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};el('button','回滚',tx).onclick=async()=>{try{await call('rollback');await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};}
+            const tx=el('div',undefined,sec);tx.className='ufw-transaction';
+            if(state?.pending){
+                el('p','UFW 规则正在试运行：'+state.transaction,tx);
+                const save=el('button','保存 UFW 变更',tx);save.className='primary';
+                save.onclick=async()=>{if(!confirm('已用新的 SSH 或 Cockpit 连接验证通过？保存后会停止自动回滚。'))return;try{await call('confirm',undefined,state.transaction);await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};
+                el('button','回滚试运行',tx).onclick=async()=>{try{await call('rollback');await window.loadFirewallPolicy();await load();}catch(e){alert(e.message||String(e));}};
+            }
             const u=get('ufw');if(u){
                 const lines=u.split('\n');
                 const labelStatus=value=>({active:'已启用',inactive:'未启用'}[value.toLowerCase()]||value);
