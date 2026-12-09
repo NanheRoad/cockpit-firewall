@@ -8,7 +8,7 @@ command -v cockpit-bridge >/dev/null || { echo '请先安装 Cockpit'; exit 1; }
 install -d -m 755 /usr/local/share/cockpit/geoip /usr/local/libexec/cockpit-geoip
 install -m 644 ui/* /usr/local/share/cockpit/geoip/
 install -m 755 geoipctl.py /usr/local/libexec/cockpit-geoip/
-install -m 644 validation.py inspection.py advanced.py extras.py countries.json /usr/local/libexec/cockpit-geoip/
+install -m 644 validation.py inspection.py advanced.py extras.py explain.py countries.json /usr/local/libexec/cockpit-geoip/
 install -m 644 systemd/* /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable cockpit-geoip.service
