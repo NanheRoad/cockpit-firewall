@@ -1,4 +1,5 @@
 """Read-only system inspection. Never modifies host firewall state."""
+import datetime
 import json
 import re
 from pathlib import Path
@@ -29,7 +30,7 @@ def inspect(run, page=None):
 
 def logs(run, request=None):
     if request is None: request={}
-    if not isinstance(request,dict) or set(request)-{'cursor','limit','query'}: raise ValueError('日志分页参数无效')
+    if not isinstance(request,dict) or set(request)-{'cursor','limit','query','since','until'}: raise ValueError('日志分页参数无效')
     limit=request.get('limit',50)
     if type(limit) is not int or not 1<=limit<=100: raise ValueError('每页日志数量无效')
     cursor=request.get('cursor')
@@ -37,11 +38,20 @@ def logs(run, request=None):
         raise ValueError('日志游标无效，请刷新后重试')
     query=request.get('query','')
     if not isinstance(query,str) or len(query)>200: raise ValueError('日志筛选内容过长')
+    since=request.get('since'); until=request.get('until')
+    if (since is None)!=(until is None): raise ValueError('导出日志需要同时指定开始和结束时间')
+    def parse_time(value):
+        if not isinstance(value,str) or len(value)>64: raise ValueError('日志时间格式无效')
+        try: result=datetime.datetime.fromisoformat(value.replace('Z','+00:00'))
+        except ValueError as exc: raise ValueError('日志时间格式无效') from exc
+        if result.tzinfo is None: raise ValueError('日志时间必须包含时区')
+        return result.astimezone(datetime.timezone.utc)
+    since_time=parse_time(since) if since is not None else None
+    until_time=parse_time(until) if until is not None else None
+    if since_time and until_time and since_time>=until_time: raise ValueError('结束时间必须晚于开始时间')
 
-    # journalctl returns only a bounded page of firewall-related kernel records.
-    # If a search is active, scan at most five bounded batches to find matches.
+    # Scan at most five bounded batches of kernel records per request.
     batch_size=max(limit+1,min(200,limit*2))
-    pattern='[Uu][Ff][Ww]|[Dd][Rr][Oo][Pp]|[Rr][Ee][Jj][Ee][Cc][Tt]|[Bb][Ll][Oo][Cc][Kk]|[Ii][Nn]=.*[Oo][Uu][Tt]='
     search=query.casefold()
     found=[]; scan_cursor=cursor; may_have_more=False
 
@@ -54,7 +64,10 @@ def logs(run, request=None):
         return record if not search or search in json.dumps(record,ensure_ascii=False).casefold() else None
 
     for _ in range(5):
-        args=['/usr/bin/journalctl','-k','--reverse','-n',str(batch_size),'-o','json','--no-pager','--grep='+pattern]
+        args=['/usr/bin/journalctl','-k','--reverse','-n',str(batch_size),'-o','json','--no-pager']
+        if since_time and until_time:
+            args.extend(['--since='+since_time.strftime('%Y-%m-%d %H:%M:%S.%f UTC'),
+                         '--until='+until_time.strftime('%Y-%m-%d %H:%M:%S.%f UTC')])
         if scan_cursor: args.append('--cursor='+scan_cursor)
         raw=run(*args)
         rows=[]

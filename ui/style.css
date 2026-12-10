@@ -91,4 +91,10 @@ progress {display:block;width:100%;max-width:420px;margin:.3rem 0 .8rem;}
 .config-actions button{margin:0}
 .log-pagination{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:12px 0}
 .log-pagination span{margin-inline-end:auto;color:GrayText;font-size:13px}
+.log-export{margin:14px 0;padding:16px;border:1px solid #8884;border-radius:8px;background:#8881}
+.log-export h3{margin:0 0 6px;font-size:16px}
+.log-export>.hint{margin:6px 0 12px;line-height:1.45}
+.log-export-range{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:8px}
+.log-export-range label{margin:0;font-size:13px;font-weight:600}
+.log-export-range input{display:block;margin-top:6px;font-weight:400}
 @media(max-width:600px){.config-grid{grid-template-columns:1fr}.config-card{padding:14px}.engine-note{align-items:flex-start;flex-direction:column}}

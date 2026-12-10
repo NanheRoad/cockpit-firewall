@@ -5,6 +5,7 @@
     const nav = document.getElementById('tabs');
     let current = 'overview', snapshot = null, entries = null, error = '', busy = false;
     let logFilter = '', logCursors = [null], logPageIndex = 0, logSearchTimer = null;
+    let logExportStart = '', logExportEnd = '', logExportBusy = false;
     const tabs = [['overview','安全概览'],['ufw','系统防火墙'],['policy','高级访问控制'],['nft','内核规则'],['ports','监听端口'],['docker','容器端口'],['fail2ban','Fail2Ban'],['logs','防火墙日志'],['trends','拦截趋势'],['audit','操作记录'],['config','配置详情']];
     function el(tag, value, parent) { const node = document.createElement(tag); if(value !== undefined) node.textContent = value; if(parent) parent.append(node); return node; }
     function raw(parent, value) { el('pre', typeof value === 'string' ? value : JSON.stringify(value,null,2), parent); }
@@ -44,7 +45,7 @@
         if(current==='policy')return;
         panel.replaceChildren(); const sec=el('section',undefined,panel);
         el('h2',tabs.find(x=>x[0]===current)[1],sec);
-        const refresh=el('button',busy?'读取中…':'刷新数据',sec); refresh.disabled=busy;refresh.onclick=()=>{if(current==='logs'){logCursors=[null];logPageIndex=0;}load();};
+        const refresh=el('button',busy?'读取中…':'刷新数据',sec); refresh.disabled=busy||(current==='logs'&&logExportBusy);refresh.onclick=()=>{if(current==='logs'){logCursors=[null];logPageIndex=0;}load();};
         if (error) {
             const missingDocker = current === 'docker' && /\[Errno 2\].*['"]\/usr\/bin\/docker['"]/.test(error);
             showError(sec, missingDocker ? 'Docker 未安装' : '读取失败', error);
@@ -191,16 +192,57 @@
             for(const [op,label] of [['status','查看 Jail'],['banip','封禁 IP'],['unbanip','解除封禁']])el('button',label,sec).onclick=async()=>{if(op!=='status'&&!confirm('确认修改 Fail2Ban 封禁状态？'))return;try{output.textContent=await call('fail2ban',{op,jail:jail.value,ip:ip.value});}catch(e){output.textContent='';msg('操作失败：'+(e.message||String(e)),'error');}};
         } else if(current==='trends'){el('p','近24小时内核日志采样，按UTC小时、策略及当前地址库匹配的地区统计。仅为限速日志采样，不是精确拦截包数；未收录来源显示未知，历史归属可能变化。',sec);table(sec,['小时 UTC','策略编号','来源地区','采样条数'],(entries||[]).map(x=>[x.hour,x.policy,x.country,x.samples]));for(const x of entries||[]){const d=el('div',undefined,sec);el('span',x.hour+' / '+x.policy+' / '+x.country+'：'+x.samples,d);const bar=el('progress',undefined,d);bar.max=Math.max(1,...entries.map(e=>e.samples));bar.value=x.samples;} } else if(current==='logs') {
             el('p','每页最多 50 条，按时间从新到旧读取。点击下一页时才会从系统日志加载更早记录；搜索由服务器分页筛选。',sec);
-            const search=el('input',undefined,sec);search.placeholder='搜索 IP、端口、协议或日志内容';search.setAttribute('aria-label','筛选防火墙日志');search.value=logFilter;search.disabled=busy;
+            if(!logExportStart||!logExportEnd){const now=new Date(),start=new Date(now.getTime()-24*60*60*1000);const localValue=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);logExportStart=localValue(start);logExportEnd=localValue(now);}
+            const exportBox=el('div',undefined,sec);exportBox.className='log-export';
+            el('h3','按时间段导出日志',exportBox);
+            el('p','导出当前搜索条件下的防火墙日志 CSV。默认选择最近 24 小时；单次导出上限为 20,000 条或 20 MB，超出时请缩短时间段。',exportBox).className='hint';
+            const range=el('div',undefined,exportBox);range.className='log-export-range';
+            const startLabel=el('label','开始时间（本地时区）',range);const startInput=el('input',undefined,startLabel);startInput.type='datetime-local';startInput.step='60';startInput.value=logExportStart;startInput.disabled=logExportBusy;startInput.onchange=()=>{logExportStart=startInput.value;};
+            const endLabel=el('label','结束时间（本地时区）',range);const endInput=el('input',undefined,endLabel);endInput.type='datetime-local';endInput.step='60';endInput.value=logExportEnd;endInput.disabled=logExportBusy;endInput.onchange=()=>{logExportEnd=endInput.value;};
+            const exportButton=el('button',logExportBusy?'正在导出…':'导出 CSV',exportBox);exportButton.className='primary';exportButton.disabled=logExportBusy;
+            const search=el('input',undefined,sec);search.placeholder='搜索 IP、端口、协议或日志内容';search.setAttribute('aria-label','筛选防火墙日志');search.value=logFilter;search.disabled=busy||logExportBusy;
             search.oninput=()=>{clearTimeout(logSearchTimer);logSearchTimer=setTimeout(()=>{logFilter=search.value.trim();logCursors=[null];logPageIndex=0;entries=null;load();},300);};
+            exportButton.onclick=async()=>{
+                if(logExportBusy)return;
+                try{
+                    const startValue=new Date(startInput.value),endValue=new Date(endInput.value);
+                    if(!startInput.value||!endInput.value||!Number.isFinite(startValue.getTime())||!Number.isFinite(endValue.getTime()))throw Error('请选择有效的开始和结束时间');
+                    if(startValue>=endValue)throw Error('结束时间必须晚于开始时间');
+                    endValue.setSeconds(59,999);
+                    const query=search.value.trim();logFilter=query;clearTimeout(logSearchTimer);
+                    const params={since:startValue.toISOString(),until:endValue.toISOString(),query,limit:100};
+                    const csvField=value=>{let text=String(value??'');if(/^\s*[=+\-@]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};
+                    const lines=[['时间 UTC','来源','目标','端口','协议','原始消息'].map(csvField).join(',')];
+                    let cursor=null,total=0,size=lines[0].length;
+                    logExportBusy=true;exportButton.disabled=true;startInput.disabled=true;endInput.disabled=true;search.disabled=true;refresh.disabled=true;msg('正在按所选时间段导出日志…','info');
+                    while(true){
+                        const page=JSON.parse(await call('logs',{...params,cursor}));
+                        for(const row of page.rows||[]){
+                            const micros=Number(row.time),timestamp=Number.isFinite(micros)?new Date(micros/1000).toISOString():'';
+                            const line=[timestamp,row.source,row.destination,row.port,row.protocol,row.message].map(csvField).join(',');
+                            size+=new TextEncoder().encode(line+'\r\n').length;total++;
+                            if(total>20000||size>20*1024*1024)throw Error('导出超过 20,000 条或 20 MB，请缩短时间段后重试');
+                            lines.push(line);
+                        }
+                        msg(`正在导出日志：已读取 ${total} 条…`,'info');
+                        if(!page.hasMore)break;
+                        if(!page.nextCursor||page.nextCursor===cursor)throw Error('日志分页游标未前进，请缩短时间段后重试');
+                        cursor=page.nextCursor;
+                    }
+                    const blob=new Blob(['\ufeff',lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),a=el('a',undefined,document.body);
+                    a.href=URL.createObjectURL(blob);a.download='firewall-logs-'+startValue.toISOString().slice(0,10)+'-'+endValue.toISOString().slice(0,10)+'.csv';a.click();URL.revokeObjectURL(a.href);a.remove();
+                    msg(`日志导出完成，共 ${total} 条。`,'ok');
+                }catch(e){msg('导出失败：'+(e.message||String(e)),'error');}
+                finally{logExportBusy=false;exportButton.disabled=false;startInput.disabled=false;endInput.disabled=false;search.disabled=busy;refresh.disabled=busy;}
+            };
             const result=entries||{rows:[],hasMore:false}, rows=result.rows||[];
             const out=el('div',undefined,sec);
             if(rows.length)table(out,['时间','来源','目标','端口','协议','原始消息'],rows.map(x=>[x.time?new Date(Number(x.time)/1000).toLocaleString():'—',x.source,x.destination,x.port,x.protocol,x.message]));
             else if(!busy)el('p',logFilter?'当前页没有匹配的日志':'暂无防火墙日志',out);
             const pager=el('div',undefined,sec);pager.className='log-pagination';
-            const previousPage=el('button','上一页',pager);previousPage.disabled=busy||logPageIndex===0;previousPage.onclick=()=>{if(logPageIndex>0){logPageIndex--;entries=null;load();}};
+            const previousPage=el('button','上一页',pager);previousPage.disabled=busy||logExportBusy||logPageIndex===0;previousPage.onclick=()=>{if(logPageIndex>0&&!logExportBusy){logPageIndex--;entries=null;load();}};
             el('span',busy?'正在读取…':`第 ${logPageIndex+1} 页 · ${rows.length} 条`,pager);
-            const nextPage=el('button','下一页（读取更早日志）',pager);nextPage.disabled=busy||!result.hasMore||!result.nextCursor;nextPage.onclick=()=>{if(result.hasMore&&result.nextCursor){logCursors[logPageIndex+1]=result.nextCursor;logPageIndex++;entries=null;load();}};
+            const nextPage=el('button','下一页（读取更早日志）',pager);nextPage.disabled=busy||logExportBusy||!result.hasMore||!result.nextCursor;nextPage.onclick=()=>{if(!logExportBusy&&result.hasMore&&result.nextCursor){logCursors[logPageIndex+1]=result.nextCursor;logPageIndex++;entries=null;load();}};
         } else if(current==='audit') {
             el('p','插件本地操作记录（非防篡改审计）',sec);
             const search=el('input',undefined,sec);search.placeholder='搜索 IP、端口、协议或事件';search.setAttribute('aria-label','筛选操作记录');const out=el('div',undefined,sec);
@@ -246,7 +288,7 @@
             const offlineImport=el('button','导入离线地址库',offlineCard);offlineImport.onclick=async()=>{try{if(!offlineFile.files[0]||offlineFile.files[0].size>12_000_000)throw Error('请选择不超过12MB的 JSON 文件');await call('offline-import',JSON.parse(await offlineFile.files[0].text()));msg('离线地址库已缓存；尚未更改防火墙规则。','ok');}catch(e){msg('操作失败：'+(e.message||String(e)),'error');}};
         }
     }
-    async function load(){if(busy)return;busy=true;error='';if(current==='logs')entries=null;render();try{if(current==='trends')entries=JSON.parse(await call('trends'));else if(current==='logs')entries=JSON.parse(await call('logs',{cursor:logCursors[logPageIndex]||null,limit:50,query:logFilter}));else if(current==='audit'){entries=(await call('audit')).split('\n').flatMap(x=>{try{return [JSON.parse(x)];}catch{return [];}}).reverse();}else if(current==='docker')entries=JSON.parse(await call('docker'));else if(current==='fail2ban')entries=await call('fail2ban',{op:'list'});else snapshot=JSON.parse(await call('inspect',undefined,current));}catch(e){error=e.message||String(e);}finally{busy=false;render();}}
-    for(const [id,label] of tabs){const b=el('button',label,nav);b.dataset.tab=id;b.onclick=()=>{if(busy)return;current=id;entries=null;render();if(id!=='policy')load();};}
+    async function load(){if(busy||logExportBusy)return;busy=true;error='';if(current==='logs')entries=null;render();try{if(current==='trends')entries=JSON.parse(await call('trends'));else if(current==='logs')entries=JSON.parse(await call('logs',{cursor:logCursors[logPageIndex]||null,limit:50,query:logFilter}));else if(current==='audit'){entries=(await call('audit')).split('\n').flatMap(x=>{try{return [JSON.parse(x)];}catch{return [];}}).reverse();}else if(current==='docker')entries=JSON.parse(await call('docker'));else if(current==='fail2ban')entries=await call('fail2ban',{op:'list'});else snapshot=JSON.parse(await call('inspect',undefined,current));}catch(e){error=e.message||String(e);}finally{busy=false;render();}}
+    for(const [id,label] of tabs){const b=el('button',label,nav);b.dataset.tab=id;b.onclick=()=>{if(busy||logExportBusy)return;current=id;entries=null;render();if(id!=='policy')load();};}
     render();load();
 })();
